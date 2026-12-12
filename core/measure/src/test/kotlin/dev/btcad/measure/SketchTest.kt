@@ -5,6 +5,7 @@ import dev.btcad.geometry.Vec2
 import dev.btcad.measure.device.DeviceReading
 import dev.btcad.measure.device.DeviceValueKind
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -219,5 +220,55 @@ class SketchTest {
         assertEquals(12.0, s.state.value.slot(a.id)!!.drawnArea!!, 1e-9)
         s.removeArea(a.id)
         assertTrue(s.state.value.slots.isEmpty())
+    }
+
+    @Test fun `using a measured side redraws the area to fit it (F-55)`() {
+        val s = MeasurementSession()
+        val a = s.addPolygon(listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 3.0), Vec2(0.0, 3.0)), label = "Lawn", withSides = true)
+        val side2 = s.state.value.slots.first { it.label == "${a.id} side 2" }
+        s.addManualReading(side2.id, "5", LengthUnit.M)
+        assertEquals(SlotStatus.CONFLICT, s.state.value.slot(side2.id)!!.status)
+        assertTrue(s.applyMeasurement(side2.id))
+        val st = s.state.value
+        assertEquals(20.0, st.slot(a.id)!!.drawnArea!!, 1e-9) // still square corners: 4 × 5
+        assertEquals(SlotStatus.OK, st.slot(side2.id)!!.status)
+        assertEquals(5.0, st.slots.first { it.label == "${a.id} side 4" }.drawnValue, 1e-9)
+        s.undo() // one step back
+        assertEquals(12.0, s.state.value.slot(a.id)!!.drawnArea!!, 1e-9)
+    }
+
+    @Test fun `a measured diagonal decides the corner (F-55)`() {
+        val s = MeasurementSession()
+        val a = s.addPolygon(listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 3.0), Vec2(0.0, 3.0)), withSides = true)
+        val diag = s.state.value.slots.first { it.label == "${a.id} diagonal 1–3" }
+        s.addManualReading(diag.id, "5,5", LengthUnit.M) // sides stay 4 and 3: corner 2 opens past 90°
+        assertTrue(s.applyMeasurement(diag.id))
+        val p = s.state.value.slot(a.id)!!.points
+        assertEquals(5.5, p[0].distanceTo(p[2]), 1e-9)
+        assertEquals(3.0, p[1].distanceTo(p[2]), 1e-9)
+    }
+
+    @Test fun `a lone line keeps its start and direction (F-55)`() {
+        val s = MeasurementSession()
+        val l = s.addDistance(Vec2(0.0, 0.0), Vec2(3.0, 4.0), dev.btcad.geometry.AxisLock.FREE)
+        s.addManualReading(l.id, "10", LengthUnit.M)
+        assertTrue(s.applyMeasurement(l.id))
+        assertEquals(Vec2(6.0, 8.0), s.state.value.slot(l.id)!!.points[1])
+    }
+
+    @Test fun `the closing side closes the last triangle, impossible lengths change nothing (F-55)`() {
+        val s = MeasurementSession()
+        val a = s.addPolygon(listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 3.0), Vec2(0.0, 3.0)), withSides = true)
+        val last = s.state.value.slots.first { it.label == "${a.id} side 4" }
+        s.addManualReading(last.id, "4", LengthUnit.M)
+        assertTrue(s.applyMeasurement(last.id))
+        val p = s.state.value.slot(a.id)!!.points
+        assertEquals(4.0, p[3].distanceTo(p[0]), 1e-9)
+        // 30 m between corners 1 and 3 of a 4 × 3 box cannot be built: nothing moves
+        val diag = s.state.value.slots.first { it.label == "${a.id} diagonal 1–3" }
+        s.addManualReading(diag.id, "30", LengthUnit.M)
+        val before = s.state.value.slot(a.id)!!.points
+        assertFalse(s.applyMeasurement(diag.id))
+        assertEquals(before, s.state.value.slot(a.id)!!.points)
     }
 }

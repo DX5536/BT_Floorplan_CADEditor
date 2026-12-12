@@ -151,22 +151,96 @@ public class MeasurementSession(
      * together (an area and its side lines). DXF dimensions and item size lines are left alone: the drawing is read-only.
      * Returns how many slots changed.
      */
-    public fun movePoint(from: Vec2, to: Vec2, newUndoStep: Boolean = true): Int {
+    public fun movePoint(from: Vec2, to: Vec2, newUndoStep: Boolean = true): Int = movePoints(listOf(from to to), newUndoStep)
+
+    /** [movePoint] for several points at once (one undo step); each point moves by the first pair whose start it sits on. */
+    private fun movePoints(moves: List<Pair<Vec2, Vec2>>, newUndoStep: Boolean = true): Int {
         val st0 = _state.value
         val itemSlots = st0.items.flatMap { listOfNotNull(it.widthSlot, it.depthSlot) }.toSet()
-        fun editable(s: MeasurementSlot) = s.origin != SlotOrigin.DXF_DIMENSION && s.id !in itemSlots && s.points.any { it.distanceTo(from) < 1e-6 }
+        fun target(p: Vec2) = moves.firstOrNull { it.first.distanceTo(p) < 1e-6 }?.second
+        fun editable(s: MeasurementSlot) = s.origin != SlotOrigin.DXF_DIMENSION && s.id !in itemSlots && s.points.any { target(it) != null }
         val n = st0.slots.count(::editable)
         if (n == 0) return 0
         update(record = newUndoStep) { st ->
             st.copy(slots = st.slots.map { s ->
                 if (!editable(s)) return@map s
-                val pts = s.points.map { if (it.distanceTo(from) < 1e-6) to else it }
+                val pts = s.points.map { target(it) ?: it }
                 if (s.kind == SlotKind.POLYGON) s.copy(points = pts, drawnValue = Polygon.perimeter(pts), drawnArea = Polygon.area(pts))
                 else s.copy(points = pts, drawnValue = pts[0].distanceTo(pts[1]))
             })
         }
         return n
     }
+
+    /**
+     * "Use the measurement" on a line that disagrees with the drawing (F-55): the drawing is changed to fit the
+     * measured length. A side or diagonal of an area redraws the whole area from all its lengths ([redrawArea]);
+     * a lone line keeps its start and direction and its end moves. Lines attached to moved points move with them.
+     * DXF dimensions are read-only. Returns false when nothing could be redrawn (no reading, DXF, lengths don't fit).
+     */
+    public fun applyMeasurement(slotId: String): Boolean {
+        val st = _state.value
+        val s = st.slot(slotId) ?: return false
+        val v = s.effectiveValue ?: return false
+        if (s.origin == SlotOrigin.DXF_DIMENSION || s.kind != SlotKind.DISTANCE || s.points.size != 2) return false
+        val (a, b) = s.points
+        fun on(p: Vec2, q: Vec2) = (a.distanceTo(p) < 0.01 && b.distanceTo(q) < 0.01) || (a.distanceTo(q) < 0.01 && b.distanceTo(p) < 0.01)
+        val area = st.slots.firstOrNull { ar ->
+            ar.kind == SlotKind.POLYGON && ar.points.size >= 3 && ar.points.let { p ->
+                p.indices.any { i -> on(p[i], p[(i + 1) % p.size]) } || (2 until p.size - 1).any { k -> on(p[0], p[k]) }
+            }
+        }
+        if (area != null) {
+            val moved = redrawArea(area, st) ?: return false
+            // the walk may not reach this length (a closing side with no diagonal): say so instead of a no-op "redrawn"
+            val ia = area.points.indexOfFirst { it.distanceTo(a) < 0.01 }
+            val ib = area.points.indexOfFirst { it.distanceTo(b) < 0.01 }
+            if (kotlin.math.abs(moved[ia].distanceTo(moved[ib]) - v) > 0.001) return false
+            return movePoints(area.points.zip(moved)) > 0
+        }
+        if (a.distanceTo(b) == 0.0) return false
+        return movePoint(b, a + (b - a).normalized() * v) > 0
+    }
+
+    /**
+     * New corners for [area] from its lengths: measured where there is a reading, drawn otherwise. Corner 1 stays,
+     * side 1 keeps its direction; each next corner uses the measured fan diagonal from corner 1 when there is one
+     * (the last corner uses the measured closing side the same way), else keeps the drawn turn angle.
+     * Null when a triangle can't be built from the lengths.
+     * shortcut: corners are walked in order, not solved together, so with several conflicting lengths the result
+     * depends on which one is used first; a least-squares fit would not, add one if that confuses users.
+     */
+    private fun redrawArea(area: MeasurementSlot, st: SessionState): List<Vec2>? {
+        val p = area.points
+        val n = p.size
+        fun len(i: Int, j: Int): Double? = st.slots.firstOrNull { s ->
+            s.kind == SlotKind.DISTANCE && s.points.size == 2 && s.effectiveValue != null &&
+                ((s.points[0].distanceTo(p[i]) < 0.01 && s.points[1].distanceTo(p[j]) < 0.01) || (s.points[0].distanceTo(p[j]) < 0.01 && s.points[1].distanceTo(p[i]) < 0.01))
+        }?.effectiveValue
+        fun side(i: Int) = len(i, (i + 1) % n) ?: p[i].distanceTo(p[(i + 1) % n])
+        val q = MutableList(n) { p[it] }
+        q[1] = p[0] + (p[1] - p[0]).normalized() * side(0)
+        for (k in 2 until n) {
+            val b = side(k - 1) // corner k-1 → k
+            val spoke = if (k == n - 1) len(k, 0) else len(0, k)
+            q[k] = if (spoke != null) {
+                // triangle corner0, corner k-1, corner k from three lengths, on the side it was drawn
+                val a = q[k - 1].distanceTo(q[0])
+                val cosA = (a * a + spoke * spoke - b * b) / (2 * a * spoke)
+                if (cosA !in -1.0..1.0) return null
+                val drawnSide = kotlin.math.sign((p[k - 1] - p[0]) cross (p[k] - p[0])).let { if (it == 0.0) 1.0 else it }
+                q[0] + rot((q[k - 1] - q[0]).normalized(), kotlin.math.acos(cosA) * drawnSide) * spoke
+            } else {
+                // keep the drawn turn at corner k-1
+                val prev = p[k - 1] - p[k - 2]; val next = p[k] - p[k - 1]
+                val turn = kotlin.math.atan2(prev cross next, prev dot next)
+                q[k - 1] + rot((q[k - 1] - q[k - 2]).normalized(), turn) * b
+            }
+        }
+        return q
+    }
+
+    private fun rot(v: Vec2, ang: Double) = Vec2(v.x * kotlin.math.cos(ang) - v.y * kotlin.math.sin(ang), v.x * kotlin.math.sin(ang) + v.y * kotlin.math.cos(ang))
 
     /** Deletes an area together with the side and diagonal lines made for it ("<id> side 1"), as one undo step. */
     public fun removeArea(id: String): Unit = update { st ->

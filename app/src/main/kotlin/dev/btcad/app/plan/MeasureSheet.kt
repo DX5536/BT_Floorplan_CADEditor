@@ -101,8 +101,12 @@ fun MeasureSheetContent(
     modifier: Modifier = Modifier,
     photoDir: java.io.File? = null,
     onOpenPhoto: (String) -> Unit = {},
+    /** "Use the measurement" on a red row (F-55): the drawing is redrawn to fit. */
+    onApplyMeasurement: (String) -> Unit = {},
 ) {
     val active = session.activeSlot
+    // a red row opened in the list (only reachable with the sheet slid up: a deliberate step, never a peek tap)
+    var openIssue by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf(SlotFilter.ALL) }
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         if (active == null && lastLanded != null) LastResult(lastLanded, session.nameOf(lastLanded), comma) { onSelect(lastLanded.id) }
@@ -141,7 +145,11 @@ fun MeasureSheetContent(
         // takes what is left of the sheet, so the last rows never end up below the screen
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             items(session.slots.filter { matches(it, filter) }, key = { it.id }) { s ->
-                SlotRow(s, session.nameOf(s), s.id == session.activeSlotId, comma) { onSelect(s.id) }
+                SlotRow(s, session.nameOf(s), s.id == session.activeSlotId, comma) {
+                    onSelect(s.id)
+                    openIssue = if (s.status == SlotStatus.CONFLICT && openIssue != s.id) s.id else null
+                }
+                if (openIssue == s.id && s.status == SlotStatus.CONFLICT) IssuePanel(s, session, comma, toleranceMetres) { onApplyMeasurement(s.id); openIssue = null }
             }
         }
     }
@@ -284,9 +292,10 @@ private fun glyph(s: SlotStatus) = when (s) {
 @Composable
 private fun SlotRow(s: MeasurementSlot, name: String, active: Boolean, comma: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val color = if (active) palette.active else palette.status(s.status)
+    // a red row stays red when selected, so the problem never looks fixed
+    val color = if (active && s.status != SlotStatus.CONFLICT) palette.active else palette.status(s.status)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = if (s.status == SlotStatus.CONFLICT) "show what disagrees" else null, onClick = onClick).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(glyph(s.status), color = color, style = Mono.copy(fontSize = 20.sp), modifier = Modifier.width(32.dp))
@@ -361,4 +370,35 @@ fun KeypadDialog(
         confirmButton = { TextButton(onClick = { error = !onSubmit(input, unit, kind, label.ifBlank { null }, source) }) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Under a red row: what disagrees, and the one deliberate button that makes the drawing follow the tape (F-55). */
+@Composable
+private fun IssuePanel(s: MeasurementSlot, session: SessionState, comma: Boolean, tolerance: Double, onApply: () -> Unit) {
+    val v = s.effectiveValue
+    // same rule as the session: readings further apart than the tolerance, and no choice made yet
+    val readingsDisagree = s.conflictChoice == null && session.readingsOf(s.id).let { rs -> rs.size > 1 && rs.maxOf { it.value } - rs.minOf { it.value } > tolerance }
+    androidx.compose.material3.Surface(
+        color = MaterialTheme.colorScheme.errorContainer, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 32.dp, bottom = 8.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val partOfArea = session.slots.any { a -> a.kind == SlotKind.POLYGON && s.label?.startsWith(a.id + " ") == true }
+            when {
+                v == null || s.delta == null || readingsDisagree -> Text("The readings disagree with each other. Pick which one counts with the buttons under Shoot first.", color = MaterialTheme.colorScheme.onErrorContainer)
+                s.origin == dev.btcad.measure.SlotOrigin.DXF_DIMENSION -> Text(
+                    "Measured ${Format.metres(v, comma)}, the DXF says ${Format.metres(s.drawnValue, comma)}. The DXF stays as it is; the measurement goes into the report and the export.",
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                else -> {
+                    Text(
+                        "Measured ${Format.metres(v, comma)}, drawn ${Format.metres(s.drawnValue, comma)} (Δ ${Format.delta(s.delta!!, comma)}). " +
+                            if (partOfArea) "Using the measurement redraws the whole area: corners move, other measured lengths are kept." else "Using the measurement moves the line's end; lines attached to it move too.",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    androidx.compose.material3.Button(onClick = onApply, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use ${Format.metres(v, comma)} and redraw") }
+                }
+            }
+        }
+    }
 }

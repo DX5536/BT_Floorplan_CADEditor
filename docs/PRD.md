@@ -83,6 +83,7 @@ Combined **laser distance meter + 5 m tape + cross-line laser + dual-axis inclin
 | F-52 | **Site location (optional)**: on request, one GPS fix from the phone is saved with the plan and written into the report's AI prompt (WGS84 "lat, lon" + accuracy), with Copy and Open in maps. Never fetched without the user tapping. | ✅ Single fix, ±GPS accuracy |
 | F-53 | **Text and line size**: view setting for label size and line thickness on the plan (50–200 %); does not change the DXF or exports. | ✅ |
 | F-54 | **Direct editing**: drag a line end or area corner (Select mode) to move it; drawn lengths and areas update, shared corners move together. Press and hold anything for a menu: Edit, Duplicate, Move, Name and colour, Measure it, Delete (with Undo). DXF dimensions stay read-only. | ✅ |
+| F-55 | **Use the measurement**: a red (conflict) line opened in the slid-up list offers "Use … and redraw"; an area side or diagonal redraws the whole area from its lengths, a lone line moves its end. Only from the expanded list, so a value is never overridden by accident; one Undo step; DXF dimensions stay read-only. | ✅ |
 
 ### Out of scope (for now)
 

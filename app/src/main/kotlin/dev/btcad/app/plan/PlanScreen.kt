@@ -227,11 +227,12 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
                 onResolve = vm::resolve, onAssignInbox = vm::assignInbox,
                 onMeasureArea = vm::measureArea, toleranceMetres = ui.tolerance.metres, onStyleArea = { styleArea = it },
                 lastLanded = ui.landed?.first?.let(session::slot),
+                onApplyMeasurement = vm::applyMeasurement,
             )
             Spacer(Modifier.navigationBarsPadding().height(16.dp))
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).background(ui.theme.palette().background)) {
+        Box(Modifier.fillMaxSize().padding(padding).background(if (ui.render == null) MaterialTheme.colorScheme.surface else ui.theme.palette().background)) { // no plan yet: the start screen is ordinary UI, not blueprint
             val render = ui.render
             when {
                 ui.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))

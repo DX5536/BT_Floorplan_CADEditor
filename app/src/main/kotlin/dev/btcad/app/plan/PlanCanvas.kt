@@ -377,7 +377,8 @@ private fun DrawScope.drawScene(
         val pts = (if (s.kind == SlotKind.POLYGON) s.points + s.points.first() else s.points).map { vp.toScreen(model, it) }
         val isActive = s.id == active
         val color = when {
-            isActive -> palette.active
+            // a conflict stays red even when selected (the thicker line and glow still mark the selection)
+            isActive && s.status != SlotStatus.CONFLICT -> palette.active
             s.origin == SlotOrigin.AUTO_CONNECT && s.status == SlotStatus.UNMEASURED -> palette.computed
             else -> palette.status(s.status)
         }
@@ -434,7 +435,7 @@ private fun DrawScope.drawScene(
             }
         for (s in order) {
             val pts = s.points.map { vp.toScreen(model, it) }
-            val color = if (s.id == active) palette.active else palette.status(s.status)
+            val color = if (s.id == active && s.status != SlotStatus.CONFLICT) palette.active else palette.status(s.status)
             if (s.kind == SlotKind.POLYGON) {
                 val c = Offset(pts.map { it.x }.average().toFloat(), pts.map { it.y }.average().toFloat())
                 // the surface's name with its area, one label so collision checks keep them together (F-47)

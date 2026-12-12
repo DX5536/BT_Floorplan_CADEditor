@@ -520,7 +520,9 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         .filter { it.points.size >= 2 }
         .map { s ->
             val pts = if (s.kind == SlotKind.POLYGON) s.points + s.points.first() else s.points
-            s.id to pts.zipWithNext().minOf { (a, b) -> Segment(a, b).nearestPoint(world).distanceTo(world) }
+            // an area's side lines lie exactly on its outline: the line must win, or outer sides can't be picked
+            val penalty = if (s.kind == SlotKind.POLYGON) radius * 0.1 else 0.0
+            s.id to pts.zipWithNext().minOf { (a, b) -> Segment(a, b).nearestPoint(world).distanceTo(world) } + penalty
         }
         .filter { it.second <= radius }
         .minByOrNull { it.second }?.first
@@ -607,6 +609,14 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     /** Walks an area's missing sides and diagonals with the guided queue (F-10, F-30). */
     fun measureArea(slotIds: List<String>) = session.startQueue(slotIds)
     fun resolve(slotId: String, choice: ConflictChoice) = session.resolveConflict(slotId, choice)
+
+    fun applyMeasurement(slotId: String) {
+        val ok = session.applyMeasurement(slotId)
+        _effects.trySend(PlanEffect.Message(
+            if (ok) "Redrawn to the measurement. Tap Undo to go back."
+            else "Not redrawn: the lengths don't fit together, or this side needs a measured diagonal of the area too.",
+        ))
+    }
     fun assignInbox(readingId: String, slotId: String) = session.assignInbox(readingId, slotId)
 
     fun trigger() = viewModelScope.launch {
