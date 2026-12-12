@@ -4,10 +4,13 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.ContentCopy
 import dev.btcad.measure.nameOf
-import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.width
@@ -126,7 +129,7 @@ private val SheetPeek = 176.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
+fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -> Unit = {}) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val session by vm.sessionState.collectAsStateWithLifecycle()
     val device by vm.deviceState.collectAsStateWithLifecycle()
@@ -148,7 +151,6 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
     var showLayers by remember { mutableStateOf(false) }
     var showNorth by remember { mutableStateOf(false) }
     var showSite by remember { mutableStateOf(false) }
-    var showSizes by remember { mutableStateOf(false) }
     var showAngle by remember { mutableStateOf(false) }
     var styleArea by remember { mutableStateOf<String?>(null) }
 
@@ -214,7 +216,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
                     LucideButton(Lucide.Undo2, "Undo", IconMotion.TWIST_BACK, vm::undo)
                     ThemeMenu(ui.theme, vm::setTheme)
                     LucideButton(Lucide.Layers, "Layers", IconMotion.NUDGE_UP, { showLayers = true }, enabled = ui.render != null)
-                    OverflowMenu(vm, ui, onOpen = { openDoc.launch(arrayOf("*/*")) }, onNorth = { showNorth = true }, onSite = { showSite = true }, onSizes = { showSizes = true })
+                    OverflowMenu(vm, ui, onOpen = { openDoc.launch(arrayOf("*/*")) }, onNorth = { showNorth = true }, onSite = { showSite = true }, onSettings = onOpenSettings)
                 },
             )
         },
@@ -351,7 +353,6 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
         }
     }
     if (showAngle) AngleDialog(ui.angleLockDeg, ui.decimalComma, onSet = vm::setAngleLock, onDismiss = { showAngle = false })
-    if (showSizes) DrawingSizeDialog(ui.textScale, ui.lineScale, vm::setDrawingScale) { showSizes = false }
     if (showSite) SiteLocationDialog(session.site, onSet = vm::setSite, onDismiss = { showSite = false })
     if (showNorth) NorthDialog(session, ui.northUp, ui.decimalComma, onSave = { b, up -> vm.setNorth(b, up); showNorth = false },
         onNorthUp = vm::setNorthUp, onClear = { vm.clearNorth(); showNorth = false }, onDismiss = { showNorth = false })
@@ -369,34 +370,19 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
 }
 
 @Composable
-private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit, onNorth: () -> Unit, onSite: () -> Unit, onSizes: () -> Unit) {
-    var customTol by remember { mutableStateOf(false) }
-    if (customTol) CustomToleranceDialog(ui.tolerance, ui.decimalComma, onSet = { vm.setTolerance(it); customTol = false }) { customTol = false }
+private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit, onNorth: () -> Unit, onSite: () -> Unit, onSettings: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     LucideButton(Lucide.EllipsisVertical, "More", IconMotion.NUDGE_UP, { open = true })
-    // grouped: plan file, measuring, view, settings; radios and checkboxes show state instead of typed symbols
+    // grouped: plan file, measuring, this plan's place; app-wide view and tolerance settings live in Settings
     DropdownMenu(open, onDismissRequest = { open = false }) {
         DropdownMenuItem(text = { Text("Open DXF…") }, leadingIcon = { Icon(Lucide.FolderOpen, null) }, onClick = { open = false; onOpen() })
         DropdownMenuItem(text = { Text("New sketch") }, leadingIcon = { Icon(Lucide.PencilRuler, null) }, onClick = { open = false; vm.newSketch() })
-        DropdownMenuItem(text = { Text("Export DXF, PDF and CSV") }, onClick = { open = false; vm.export() }, enabled = ui.render != null)
-        DropdownMenuItem(text = { Text("Start over on this plan") }, onClick = { open = false; vm.startOver() }, enabled = ui.render != null)
+        DropdownMenuItem(text = { Text("Export DXF, PDF and CSV") }, leadingIcon = { Icon(Icons.Default.IosShare, null) }, onClick = { open = false; vm.export() }, enabled = ui.render != null)
+        DropdownMenuItem(text = { Text("Start over on this plan") }, leadingIcon = { Icon(Icons.Default.RestartAlt, null) }, onClick = { open = false; vm.startOver() }, enabled = ui.render != null)
         HorizontalDivider()
-        DropdownMenuItem(text = { Text("Measure everything left") }, onClick = { open = false; vm.startQueueUnmeasured() }, enabled = ui.render != null)
-        DropdownMenuItem(text = { Text("Type a value, e.g. wall thickness") }, onClick = { open = false; vm.openKeypad(null) })
+        DropdownMenuItem(text = { Text("Measure everything left") }, leadingIcon = { Icon(Lucide.Ruler, null) }, onClick = { open = false; vm.startQueueUnmeasured() }, enabled = ui.render != null)
+        DropdownMenuItem(text = { Text("Type a value…") }, leadingIcon = { Icon(Icons.Default.Dialpad, null) }, onClick = { open = false; vm.openKeypad(null) })
         HorizontalDivider()
-        DropdownMenuItem(
-            text = { Text("Grid: " + when (ui.effectiveGrid) { GridStyle.OFF -> "off"; GridStyle.DOTS -> "dots"; GridStyle.LINES -> "lines" }) },
-            leadingIcon = { Icon(Lucide.Grid3x3, null) }, onClick = { vm.cycleGrid() }, enabled = ui.render != null,
-        )
-        DropdownMenuItem(
-            text = { Text("Text and line size…") },
-            leadingIcon = { Icon(Icons.Default.FormatSize, null) }, onClick = { open = false; onSizes() },
-        )
-        DropdownMenuItem(
-            text = { Text("Snap to grid") },
-            leadingIcon = { androidx.compose.material3.Checkbox(checked = ui.snapToGrid, onCheckedChange = null) },
-            onClick = { vm.toggleSnapToGrid() }, enabled = ui.render != null,
-        )
         DropdownMenuItem(
             text = { Text("North and compass…") },
             leadingIcon = { Icon(Lucide.Compass, null) }, onClick = { open = false; onNorth() }, enabled = ui.render != null,
@@ -406,20 +392,7 @@ private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit,
             leadingIcon = { Icon(Icons.Default.Place, null) }, onClick = { open = false; onSite() }, enabled = ui.render != null,
         )
         HorizontalDivider()
-        Tolerance.PRESETS.forEach { t ->
-            DropdownMenuItem(
-                text = { Text("Tolerance ${t.name} ±${mm(t.metres, ui.decimalComma)} mm") },
-                leadingIcon = { androidx.compose.material3.RadioButton(selected = ui.tolerance == t, onClick = null) },
-                onClick = { vm.setTolerance(t) },
-            )
-        }
-        val custom = ui.tolerance !in Tolerance.PRESETS
-        DropdownMenuItem(
-            text = { Text(if (custom) "Tolerance custom ±${mm(ui.tolerance.metres, ui.decimalComma)} mm…" else "Custom tolerance…") },
-            leadingIcon = { androidx.compose.material3.RadioButton(selected = custom, onClick = null) },
-            onClick = { open = false; customTol = true },
-        )
-        DropdownMenuItem(text = { Text(if (ui.decimalComma) "Decimal comma: 1,575" else "Decimal dot: 1.575") }, onClick = vm::toggleDecimalComma)
+        DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { open = false; onSettings() })
     }
 }
 
@@ -611,6 +584,7 @@ private fun LayersList(
                         },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Lucide.GripVertical, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                else Spacer(Modifier.size(48.dp)) // keeps every pencil in one column
             }
         }
     }
@@ -746,35 +720,12 @@ private fun ThemeMenu(theme: PlanTheme, onPick: (PlanTheme) -> Unit) {
     }
 }
 
-/** Label size and line thickness on the plan; applies live, saved with the other view settings. */
-@Composable
-private fun DrawingSizeDialog(text: Float, line: Float, onChange: (Float, Float) -> Unit, onDismiss: () -> Unit) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Text and line size") },
-        text = {
-            Column {
-                for ((name, value) in listOf("Text size" to text, "Line thickness" to line)) {
-                    Text("$name: ${Math.round(value * 100)} %", style = MaterialTheme.typography.titleSmall)
-                    androidx.compose.material3.Slider(
-                        value = value, valueRange = 0.5f..2f, steps = 5, // 50 % … 200 % in 25 % steps
-                        onValueChange = { v -> if (name == "Text size") onChange(v, line) else onChange(text, v) },
-                    )
-                }
-                Text("Changes the labels and lines on the plan only, not the DXF or the export.", style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-        dismissButton = { TextButton(onClick = { onChange(1f, 1f) }, enabled = text != 1f || line != 1f) { Text("Reset") } },
-    )
-}
-
-private fun mm(metres: Double, comma: Boolean): String =
+internal fun mm(metres: Double, comma: Boolean): String =
     java.math.BigDecimal(metres * 1000).setScale(1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().let { if (comma) it.replace('.', ',') else it }
 
 /** Tolerance in millimetres the user types (F-37); 0.5–1000 mm. */
 @Composable
-private fun CustomToleranceDialog(current: Tolerance, comma: Boolean, onSet: (Tolerance) -> Unit, onDismiss: () -> Unit) {
+internal fun CustomToleranceDialog(current: Tolerance, comma: Boolean, onSet: (Tolerance) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(mm(current.metres, comma)) }
     val value = text.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.5..1000.0 }
     androidx.compose.material3.AlertDialog(

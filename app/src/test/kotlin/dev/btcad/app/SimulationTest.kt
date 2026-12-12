@@ -168,5 +168,15 @@ class SimulationTest {
 
         rule.onNodeWithContentDescription("Laser meter", substring = true).performClick() // the meter chip is the only way in now
         shot("12_device_screen")
+
+        // view and tolerance settings have their own screen (F-37, F-53)
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithContentDescription("More").performClick()
+        rule.onNodeWithText("Settings").performClick()
+        shot("13_settings")
+        val before = vm.ui.value.decimalComma
+        rule.onNodeWithText("Decimal comma").performClick()
+        check(vm.ui.value.decimalComma != before) { "decimal comma switch did nothing" }
+        rule.onNodeWithText("Decimal comma").performClick()
     }
 }

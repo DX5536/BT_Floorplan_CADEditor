@@ -92,14 +92,23 @@ fun PlanTheme.palette() = when (this) {
 
 val LocalPalette = staticCompositionLocalOf { PaperPalette }
 
+// Every surface role is set: Material's defaults are lavender, which clashed with the blueprint blue.
 private val LightScheme = lightColorScheme(
     primary = Color(0xFF1F5FAF), onPrimary = Color.White,
-    surface = Color(0xFFFAFAF7), surfaceContainer = Color(0xFFEEF0F2), outline = Color(0xFF6B7280),
+    secondaryContainer = Color(0xFFD9E4F5), onSecondaryContainer = Color(0xFF0E2A52),
+    background = Color(0xFFFAFAF7), surface = Color(0xFFFAFAF7), surfaceVariant = Color(0xFFE3E6EA),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF4F5F4), surfaceContainer = Color(0xFFEEF0F2),
+    surfaceContainerHigh = Color(0xFFE8EAEC), surfaceContainerHighest = Color(0xFFE2E4E7),
+    outline = Color(0xFF6B7280), outlineVariant = Color(0xFFC9CDD2),
     error = Color(0xFFB3261E),
 )
 private val DarkScheme = darkColorScheme(
     primary = Color(0xFF8AB4F8), onPrimary = Color(0xFF0B1A2E),
-    surface = Color(0xFF101214), surfaceContainer = Color(0xFF1B1E22), outline = Color(0xFF8B929C),
+    secondaryContainer = Color(0xFF233A5C), onSecondaryContainer = Color(0xFFD6E3FA),
+    background = Color(0xFF101214), surface = Color(0xFF101214), surfaceVariant = Color(0xFF2A2E34),
+    surfaceContainerLowest = Color(0xFF0B0C0E), surfaceContainerLow = Color(0xFF16181B), surfaceContainer = Color(0xFF1B1E22),
+    surfaceContainerHigh = Color(0xFF24272C), surfaceContainerHighest = Color(0xFF2E3238),
+    outline = Color(0xFF8B929C), outlineVariant = Color(0xFF41464E),
     error = Color(0xFFF2B8B5),
 )
 

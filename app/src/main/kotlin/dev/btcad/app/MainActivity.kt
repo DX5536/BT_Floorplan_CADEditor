@@ -31,13 +31,14 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) openFrom(intent)
         setContent {
             val ui by vm.ui.collectAsStateWithLifecycle()
-            var onDevice by rememberSaveable { mutableStateOf(false) }
+            // "device", "settings" or null for the plan
+            var screen by rememberSaveable { mutableStateOf<String?>(null) }
             BtCadTheme(ui.theme) {
-                if (onDevice) {
-                    BackHandler { onDevice = false }
-                    DeviceScreen(onBack = { onDevice = false })
-                } else {
-                    PlanScreen(vm, onOpenDevice = { onDevice = true })
+                if (screen != null) BackHandler { screen = null }
+                when (screen) {
+                    "device" -> DeviceScreen(onBack = { screen = null })
+                    "settings" -> dev.btcad.app.plan.SettingsScreen(vm, onBack = { screen = null })
+                    else -> PlanScreen(vm, onOpenDevice = { screen = "device" }, onOpenSettings = { screen = "settings" })
                 }
             }
         }

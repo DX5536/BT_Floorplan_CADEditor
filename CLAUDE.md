@@ -7,6 +7,7 @@ Android app (Kotlin, Jetpack Compose) that opens existing DXF site/floor plans a
 ## Hard rules
 
 1. **Never push.** Commit only when the user asks; the user reviews in GitKraken first. Work on `develop` or a feature branch, never `main`.
+   After every change to files, end the reply with a ready-to-paste commit message for it (Conventional Commits, requirement IDs, see Conventions) so the user can commit in GitKraken.
 2. **Never commit client data**: no DXF/DWG/PDF from `Z:\GraphicDesign_ClientsWorks\…`, no device captures with serial numbers. Use synthetic fixtures (DXF_SPEC §6).
 3. **Never commit decompiled third-party code** (ZHouse). Only our own protocol notes in `docs/`.
 4. The source DXF is read-only. Exports always go to a new file.

@@ -325,7 +325,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setNorthUp(on: Boolean) { _ui.update { it.copy(northUp = on) }; saveView() }
 
-    fun cycleGrid() { _ui.update { it.copy(grid = GridStyle.entries[(it.effectiveGrid.ordinal + 1) % GridStyle.entries.size]) }; saveView() }
+    fun setGrid(g: GridStyle) { _ui.update { it.copy(grid = g) }; saveView() }
     fun setDrawingScale(text: Float, line: Float) { _ui.update { it.copy(textScale = text, lineScale = line) }; saveView() }
 
     fun toggleSnapToGrid() { _ui.update { it.copy(snapToGrid = !it.snapToGrid) }; saveView() }
