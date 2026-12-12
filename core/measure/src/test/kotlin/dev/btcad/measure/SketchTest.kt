@@ -1,0 +1,176 @@
+package dev.btcad.measure
+
+import dev.btcad.geometry.AxisLock
+import dev.btcad.geometry.Vec2
+import dev.btcad.measure.device.DeviceReading
+import dev.btcad.measure.device.DeviceValueKind
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/** F-42 angle lock, F-43 sketch projects, F-44 outdoor items: rough geometry that the laser refines. */
+class SketchTest {
+    private val s = MeasurementSession(now = { 1L })
+    private fun laser(v: Double) = s.onDeviceReading(DeviceReading(DeviceValueKind.LENGTH, v, ReadingSource.LASER, ""))
+
+    @Test fun `a sketch line keeps its direction and its far end moves to the measured length`() {
+        val d = s.addDistance(Vec2(0.0, 0.0), Vec2(3.0, 4.0), AxisLock.FREE, origin = SlotOrigin.SKETCH)
+        laser(10.0)
+        val after = s.state.value.slot(d.id)!!
+        assertEquals(Vec2(0.0, 0.0), after.points[0])
+        assertEquals(6.0, after.points[1].x, 1e-9)
+        assertEquals(8.0, after.points[1].y, 1e-9)
+        // a rough sketch is not a reference: measured, never a conflict, no Δ
+        assertEquals(SlotStatus.MEASURED, after.status)
+        assertNull(after.delta)
+    }
+
+    @Test fun `a plan line does not move when measured`() {
+        val d = s.addDistance(Vec2(0.0, 0.0), Vec2(3.0, 4.0), AxisLock.FREE)
+        laser(10.0)
+        assertEquals(Vec2(3.0, 4.0), s.state.value.slot(d.id)!!.points[1])
+    }
+
+    @Test fun `an item gets measurable width and depth, and the laser resizes it`() {
+        val shed = OutdoorAssets.byId("shed")!!
+        val item = s.addItem(shed, Vec2(10.0, 10.0))
+        val st = s.state.value
+        assertEquals(shed.width, item.width)
+        val w = st.slot(item.widthSlot)!!
+        val d = st.slot(item.depthSlot!!)!!
+        assertEquals("Shed · width", w.label)
+        assertEquals(shed.width, w.drawnValue, 1e-9)
+        assertEquals(shed.width, w.points[0].distanceTo(w.points[1]), 1e-9)
+        assertEquals(st.slot(item.widthSlot)!!.id, st.activeSlotId)
+
+        laser(3.1) // width; the queue then moves on to the depth
+        assertEquals(item.depthSlot, s.state.value.activeSlotId)
+        laser(2.2)
+        val size = s.state.value.itemSize(item.id)!!
+        assertEquals(3.1, size.first, 1e-9)
+        assertEquals(2.2, size.second, 1e-9)
+        val dNow = s.state.value.slot(item.depthSlot)!!
+        assertEquals(2.2, dNow.points[0].distanceTo(dNow.points[1]), 1e-9)
+        // centre stays put while the item grows
+        assertEquals(10.0, s.state.value.itemCorners(item.id)!!.map { it.x }.average(), 1e-9)
+    }
+
+    @Test fun `measuring a line off the queue returns to the next unmeasured item size (F-30, F-44)`() {
+        val item = s.addItem(OutdoorAssets.byId("garage")!!, Vec2(0.0, 0.0))
+        laser(3.4) // width; depth is next
+        val line = s.addDistance(Vec2(-5.0, 0.0), Vec2(5.0, 5.0), AxisLock.FREE, origin = SlotOrigin.SKETCH)
+        s.select(line.id)
+        laser(8.0)
+        assertEquals(item.depthSlot, s.state.value.activeSlotId)
+    }
+
+    @Test fun `fence posts follow custom gaps, then the spacing, with a post at both ends (F-46)`() {
+        val f = s.addItem(OutdoorAssets.byId("fence_wood")!!, Vec2(0.0, 0.0))
+        assertEquals(listOf(0.0, 2.5, 5.0, 7.5, 10.0), f.postOffsets(10.0))
+        val custom = f.copy(gaps = listOf(1.63, 1.888))
+        val p = custom.postOffsets(7.0)
+        assertEquals(listOf(0.0, 1.63, 3.518, 6.018, 7.0), p.map { Math.round(it * 1000) / 1000.0 })
+        assertEquals(listOf(0.0, 10.03), f.postOffsets(10.03).let { listOf(it.first(), it.last()) })
+        assertEquals(5, f.postOffsets(10.03).size) // a 3 cm stub merges into the end post
+        assertTrue(s.addItem(OutdoorAssets.byId("shed")!!, Vec2(0.0, 0.0)).postOffsets(3.0).isEmpty())
+    }
+
+    @Test fun `colours, fence posts and area names survive save and restore (F-46, F-47)`() {
+        val f = s.addItem(OutdoorAssets.byId("fence_metal")!!, Vec2(1.0, 2.0))
+        s.styleItem(f.id, 0xFF336699, 0.07, 2.4, listOf(1.5, 2.0))
+        val area = s.addPolygon(listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 3.0)))
+        s.styleSlot(area.id, "Lawn north", 0xFF00AA00)
+        val back = ProjectCodec.decode(ProjectCodec.encode(Project("a.dxf", "h", Tolerance.entries.first(), s.state.value)))!!.state
+        val i = back.items.single { it.id == f.id }
+        assertEquals(0xFF336699, i.color); assertEquals(0.07, i.postSize); assertEquals(2.4, i.postSpacing); assertEquals(listOf(1.5, 2.0), i.gaps)
+        assertEquals("Lawn north", back.slot(area.id)!!.label); assertEquals(0xFF00AA00, back.slot(area.id)!!.color)
+    }
+
+    @Test fun `shapes follow their outline at the item's size (F-44)`() {
+        val t = s.addItem(OutdoorAssets.byId("trapezoid")!!, Vec2(10.0, 0.0))
+        s.updateItem(t.id, "Bed", 4.0, 2.0, 0.0)
+        val c = s.state.value.itemCorners(t.id)!!
+        assertEquals(listOf(Vec2(8.0, -1.0), Vec2(12.0, -1.0), Vec2(11.2, 1.0), Vec2(8.8, 1.0)), c.map { Vec2(Math.round(it.x * 1e6) / 1e6, Math.round(it.y * 1e6) / 1e6) })
+        val l = s.addItem(OutdoorAssets.byId("l_shape")!!, Vec2(0.0, 0.0))
+        assertEquals(6, s.state.value.itemCorners(l.id)!!.size)
+    }
+
+    @Test fun `round items have one diameter slot`() {
+        val tree = s.addItem(OutdoorAssets.byId("tree")!!, Vec2(0.0, 0.0))
+        assertNull(tree.depthSlot)
+        assertTrue(s.state.value.slot(tree.widthSlot)!!.label!!.endsWith("diameter"))
+    }
+
+    @Test fun `typing a size replaces the measurement, move and rotate keep the size, remove takes the slots along`() {
+        val item = s.addItem(OutdoorAssets.byId("garage")!!, Vec2(0.0, 0.0))
+        laser(3.2)
+        s.updateItem(item.id, label = "Garage left", width = 3.5, depth = item.depth, rotationDeg = 90.0)
+        val st = s.state.value
+        assertTrue(st.readingsOf(item.widthSlot).isEmpty())
+        assertEquals(3.5, st.itemSize(item.id)!!.first, 1e-9)
+        assertEquals("Garage left · width", st.slot(item.widthSlot)!!.label)
+        // rotated 90°: the width edge now runs along y
+        val w = st.slot(item.widthSlot)!!
+        assertEquals(0.0, w.points[1].x - w.points[0].x, 1e-9)
+
+        s.moveItem(item.id, Vec2(5.0, 5.0), newUndoStep = true)
+        s.moveItem(item.id, Vec2(6.0, 5.0), newUndoStep = false) // one drag = one undo step
+        assertEquals(6.0, s.state.value.items.single().center.x, 1e-9)
+        s.undo()
+        assertEquals(0.0, s.state.value.items.single().center.x, 1e-9)
+
+        s.removeItem(item.id)
+        assertTrue(s.state.value.items.isEmpty())
+        assertNull(s.state.value.slot(item.widthSlot))
+    }
+
+    @Test fun `items survive save and load`() {
+        val item = s.addItem(OutdoorAssets.byId("trampoline")!!, Vec2(1.5, -2.0))
+        s.updateItem(item.id, "Kids' trampoline", 3.66, 3.66, 12.5)
+        laser(3.7)
+        val p = Project("Sketch.dxf", "h", Tolerance.GARDEN, s.state.value)
+        val back = ProjectCodec.decode(ProjectCodec.encode(p))!!
+        assertEquals(p.state.items, back.state.items)
+        val restored = MeasurementSession()
+        restored.restore(back.state, back.tolerance)
+        assertEquals(3.7, restored.state.value.itemSize(item.id)!!.first, 1e-9)
+        // new ids continue after the saved item ids
+        assertTrue(restored.addItem(OutdoorAssets.byId("tree")!!, Vec2(0.0, 0.0)).id != item.id)
+    }
+
+    @Test fun `catalogue has sensible outdoor sizes`() {
+        assertTrue(OutdoorAssets.all.size >= 30)
+        assertEquals(OutdoorAssets.all.size, OutdoorAssets.all.map { it.id }.toSet().size)
+        // fences and walls are thin: their depth is a thickness
+        OutdoorAssets.all.forEach { assertTrue(it.width in 0.3..30.0 && it.depth in (if (it.group == AssetGroup.FENCE) 0.03 else 0.3)..30.0, it.id) }
+        assertNotNull(OutdoorAssets.byId("swing"))
+    }
+
+    @Test fun `restack moves an item above the next one and stops at the top (F-48)`() {
+        val s = MeasurementSession()
+        val a = s.addItem(OutdoorAssets.byId("square")!!, Vec2(0.0, 0.0)).id
+        val b = s.addItem(OutdoorAssets.byId("square")!!, Vec2(5.0, 0.0)).id
+        s.restack(a, up = true)
+        assertEquals(listOf(b, a), s.state.value.items.map { it.id })
+        s.restack(a, up = true)
+        assertEquals(listOf(b, a), s.state.value.items.map { it.id })
+    }
+
+    @Test fun `north from a compass bearing along a wall, and back (F-50)`() {
+        val o = Vec2(0.0, 0.0)
+        // wall along +x reads east (90°): north is plan up
+        assertEquals(90.0, northFromBearing(o, Vec2(5.0, 0.0), 90.0), 1e-9)
+        // wall along +y reads 0°: north is plan up
+        assertEquals(90.0, northFromBearing(o, Vec2(0.0, 3.0), 0.0), 1e-9)
+        // wall along +x reads 47°: its bearing comes back as 47°, and the reverse direction as 227°
+        val n = northFromBearing(o, Vec2(5.0, 0.0), 47.0)
+        assertEquals(47.0, bearingOf(n, o, Vec2(5.0, 0.0)), 1e-9)
+        assertEquals(227.0, bearingOf(n, Vec2(5.0, 0.0), o), 1e-9)
+        // saved with the project
+        val st = SessionState(northDeg = n)
+        val back = ProjectCodec.decode(ProjectCodec.encode(Project("a.dxf", "h", Tolerance.BUILDING, st)))
+        assertEquals(n, back!!.state.northDeg!!, 1e-9)
+    }
+}

@@ -1,0 +1,26 @@
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Client data must never be committed (see CLAUDE.md)
+*.dxf
+*.dwg
+!**/src/test/resources/**/*.dxf
+!tools/fixtures/out/*.dxf
+
+# Claude local settings
+.claude/settings.local.json
+
+# Kotlin compiler daemon state
+.kotlin/
+!app/src/main/assets/sample_plan.dxf

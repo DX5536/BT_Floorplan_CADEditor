@@ -1,0 +1,384 @@
+package dev.btcad.app.plan
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.btcad.app.ui.AnimatedIcon
+import dev.btcad.app.ui.IconMotion
+import dev.btcad.app.ui.Lucide
+import dev.btcad.measure.Asset
+import dev.btcad.measure.AssetGroup
+import dev.btcad.measure.Format
+import dev.btcad.measure.ManualInput
+import dev.btcad.measure.LengthUnit
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import dev.btcad.measure.OutdoorAssets
+import dev.btcad.measure.SessionState
+import dev.btcad.measure.SketchItem
+import dev.btcad.measure.itemSize
+
+/** One colour per kind of thing, so a sketch reads at a glance: buildings slate, plants green, water blue … */
+fun itemColor(g: AssetGroup?): Color = when (g) {
+    AssetGroup.BUILDING -> Color(0xFF5B6B7F)
+    AssetGroup.FENCE -> Color(0xFF6D5A4A)
+    AssetGroup.SURFACE -> Color(0xFFA0814F)
+    AssetGroup.PLANT -> Color(0xFF2F855A)
+    AssetGroup.WATER -> Color(0xFF1E88C8)
+    AssetGroup.PLAY -> Color(0xFFE07B1F)
+    AssetGroup.OUTDOOR_LIVING -> Color(0xFF8D6E63)
+    AssetGroup.SHAPE, null -> Color(0xFF7A7F87)
+}
+
+fun assetIcon(id: String): ImageVector = when (id) {
+    "rect", "square" -> Lucide.Square
+    "circle" -> Lucide.Circle
+    "house" -> Lucide.House
+    "garage", "double_garage" -> Lucide.Warehouse
+    "carport" -> Lucide.CarFront
+    "shed" -> Lucide.Box
+    "pavilion", "playhouse" -> Lucide.Tent
+    "pergola" -> Lucide.Columns3
+    "fence_wood", "fence_metal", "fence_mesh" -> Lucide.Fence
+    "gate" -> Lucide.DoorOpen
+    "wall", "garden_wall" -> Lucide.BrickWall
+    "greenhouse" -> Lucide.Flower
+    "terrace" -> Lucide.Grid3x3
+    "driveway", "parking" -> Lucide.Car
+    "path" -> Lucide.Route
+    "lawn" -> Lucide.Sprout
+    "gravel" -> Lucide.Grip
+    "tree" -> Lucide.TreeDeciduous
+    "small_tree" -> Lucide.TreePine
+    "shrub" -> Lucide.Shrub
+    "hedge" -> Lucide.Trees
+    "flower_bed" -> Lucide.Flower2
+    "vegetable_patch" -> Lucide.Carrot
+    "raised_bed" -> Lucide.LayoutGrid
+    "pool" -> Lucide.WavesLadder
+    "pond" -> Lucide.Droplets
+    "hot_tub" -> Lucide.Bath
+    "rain_tank" -> Lucide.Cylinder
+    "swing" -> Lucide.ToyBrick
+    "trampoline" -> Lucide.CircleDot
+    "sandbox" -> Lucide.Shovel
+    "slide" -> Lucide.TrendingDown
+    "table" -> Lucide.UtensilsCrossed
+    "bench" -> Lucide.Armchair
+    "bbq" -> Lucide.FlameKindling
+    "fire_pit" -> Lucide.Flame
+    "clothes_dryer" -> Lucide.Shirt
+    "compost" -> Lucide.Recycle
+    "bins" -> Lucide.Trash
+    else -> Lucide.Square
+}
+
+private val groupNames = mapOf(
+    AssetGroup.SHAPE to "Basic shapes", AssetGroup.BUILDING to "Buildings", AssetGroup.FENCE to "Fences and walls", AssetGroup.SURFACE to "Paths and surfaces",
+    AssetGroup.PLANT to "Trees and plants", AssetGroup.WATER to "Water", AssetGroup.PLAY to "Play", AssetGroup.OUTDOOR_LIVING to "Outdoor living",
+)
+
+private fun size(a: Asset, comma: Boolean): String {
+    fun n(v: Double) = Format.metres(v, comma, decimals = 2).removeSuffix(" m").trimEnd('0').trimEnd(',', '.')
+    return if (a.round) "Ø ${n(a.width)} m" else "${n(a.width)} × ${n(a.depth)} m"
+}
+
+/** F-44: the catalogue. Every item drops in at a typical size, in metres, ready to be measured. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ItemLibrarySheet(decimalComma: Boolean, onPick: (Asset) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding()) {
+            Text("Add an item", style = MaterialTheme.typography.titleLarge)
+            Text("Drop it roughly in place, then type or measure its real size.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutdoorAssets.all.groupBy { it.group }.toSortedMap().forEach { (group, assets) ->
+                Text(groupNames.getValue(group), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+                assets.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { a -> AssetTile(a, decimalComma, Modifier.weight(1f)) { onPick(a) } }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun AssetTile(a: Asset, comma: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    var trigger by remember { mutableIntStateOf(0) }
+    val color = itemColor(a.group)
+    Surface(
+        onClick = { trigger++; onClick() }, modifier = modifier.heightIn(min = 96.dp), shape = RoundedCornerShape(16.dp),
+        color = color.copy(alpha = 0.10f), contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (a.outline != null) OutlineIcon(a.outline!!, color) else AnimatedIcon(assetIcon(a.id), null, IconMotion.POP, trigger, tint = color, size = 28.dp)
+            Text(
+                a.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center, minLines = 2,
+            )
+            Text(size(a, comma), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** F-44: name, size in metres (typed or measured), rotation; duplicate and delete like Planner 5D's toolbar. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ItemEditorSheet(
+    item: SketchItem,
+    session: SessionState,
+    decimalComma: Boolean,
+    onSave: (label: String, width: Double, depth: Double, rotationDeg: Double) -> Unit,
+    onStyle: (color: Long?, postSize: Double?, postSpacing: Double?, gaps: List<Double>) -> Unit,
+    onMeasure: (slotId: String) -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val (w0, d0) = session.itemSize(item.id) ?: return
+    var unit by remember { mutableStateOf(LengthUnit.M) }
+    fun fmt(v: Double) = fmtIn(v, unit, decimalComma)
+    var label by remember(item.id) { mutableStateOf(item.label) }
+    var width by remember(item.id, w0, unit) { mutableStateOf(fmt(w0)) }
+    var depth by remember(item.id, d0, unit) { mutableStateOf(fmt(d0)) }
+    var color by remember(item.id) { mutableStateOf(item.color) }
+    val fence = item.postSpacing != null
+    var postSize by remember(item.id, unit) { mutableStateOf(item.postSize?.let(::fmt) ?: "") }
+    var spacing by remember(item.id, unit) { mutableStateOf(item.postSpacing?.let(::fmt) ?: "") }
+    var gaps by remember(item.id, unit) { mutableStateOf(item.gaps.joinToString("; ") { fmt(it) }) }
+    val postOk = ManualInput.parseMetres(postSize, unit)
+    val spacingOk = ManualInput.parseMetres(spacing, unit)?.takeIf { it >= 0.1 }
+    val gapsOk = gaps.split(';').map { it.trim() }.filter { it.isNotEmpty() }.map { ManualInput.parseMetres(it, unit) }
+        .takeIf { it.none { g -> g == null } }?.filterNotNull()
+    var rotation by remember(item.id) { mutableStateOf(item.rotationDeg.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }) }
+    val wOk = ManualInput.parseMetres(width, unit)?.takeIf { it > 0.05 }
+    val dOk = if (item.round) wOk else ManualInput.parseMetres(depth, unit)?.takeIf { it >= 0.01 }
+    val rOk = rotation.replace(',', '.').toDoubleOrNull()
+    val kindColor = itemColor(OutdoorAssets.byId(item.asset)?.group)
+    val tint = color?.let { Color(it) } ?: kindColor
+    val stylesOk = !fence || (postOk != null && spacingOk != null && gapsOk != null)
+    fun save() {
+        if (wOk != null && dOk != null && rOk != null) onSave(label, wOk, dOk, rOk)
+        if (stylesOk) onStyle(color, if (fence) postOk else item.postSize, if (fence) spacingOk else item.postSpacing, if (fence) gapsOk!! else item.gaps)
+    }
+
+    // fully open: half-open, the lower fields hid behind the navigation bar
+    ModalBottomSheet(onDismissRequest = { save(); onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(horizontal = 20.dp).navigationBarsPadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // shapes show their own outline, as in the library
+                OutdoorAssets.byId(item.asset)?.outline?.let { OutlineIcon(it, tint) }
+                    ?: AnimatedIcon(assetIcon(item.asset), null, IconMotion.POP, 1, tint = tint, size = 28.dp)
+                Spacer(Modifier.width(12.dp))
+                OutlinedTextField(label, { label = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                UnitMenu(unit) { unit = it }
+            }
+            SizeRow(if (item.round) "Diameter" else if (fence) "Length" else "Width", unit.symbol, width, { width = it }, wOk != null, session.slot(item.widthSlot)?.effectiveValue != null) {
+                save(); onMeasure(item.widthSlot)
+            }
+            if (!item.round) item.depthSlot?.let { ds ->
+                SizeRow(if (fence || item.asset.endsWith("wall")) "Thickness" else "Depth", unit.symbol, depth, { depth = it }, dOk != null, session.slot(ds)?.effectiveValue != null) { save(); onMeasure(ds) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    rotation, { rotation = it }, label = { Text("Rotation") }, suffix = { Text("°") }, singleLine = true, isError = rOk == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
+                )
+                var turn by remember { mutableIntStateOf(0) }
+                FilledTonalButton(onClick = { turn++; rotation = (((rOk ?: 0.0) + 90.0) % 360.0).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } }) {
+                    AnimatedIcon(Lucide.RotateCw, null, IconMotion.TURN_QUARTER, turn, size = 18.dp)
+                    Spacer(Modifier.width(6.dp)); Text("Turn 90°")
+                }
+            }
+            if (fence) {
+                Text("Posts", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        postSize, { postSize = it }, label = { Text("Post size") }, suffix = { Text(unit.symbol) }, singleLine = true, isError = postOk == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        spacing, { spacing = it }, label = { Text("Spacing") }, suffix = { Text(unit.symbol) }, singleLine = true, isError = spacingOk == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedTextField(
+                    gaps, { gaps = it }, label = { Text("Different gaps from the start") }, singleLine = true, isError = gapsOk == null,
+                    supportingText = { Text(if (gapsOk == null) "Separate gaps with ;  like 1,63; 1,89" else "Post centre to post centre. The rest use the spacing.") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Text("Colour", style = MaterialTheme.typography.titleSmall)
+            ColorRow(color, kindColor) { color = it }
+            // Done on its own full-width row: three buttons in one row squeezed it into a vertical strip
+            Button(onClick = { save(); onDismiss() }, enabled = wOk != null && dOk != null && rOk != null && stylesOk, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Done") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { save(); onDuplicate() }, modifier = Modifier.weight(1f)) { AnimatedIcon(Lucide.Copy, null, IconMotion.NONE, 0, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Duplicate") }
+                OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) { AnimatedIcon(Lucide.Trash, null, IconMotion.NONE, 0, size = 18.dp, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(6.dp)); Text("Delete", color = MaterialTheme.colorScheme.error) }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun SizeRow(name: String, unit: String, value: String, onValue: (String) -> Unit, valid: Boolean, measured: Boolean, onMeasure: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value, onValue, label = { Text(name) }, suffix = { Text(unit) }, singleLine = true, isError = !valid,
+            supportingText = { Text(if (!valid) "Enter a size, like 2,5" else if (measured) "Measured" else "Sketched — measure it to be sure") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
+        )
+        FilledTonalButton(onClick = onMeasure, modifier = Modifier.height(56.dp)) {
+            AnimatedIcon(Lucide.Crosshair, null, IconMotion.NONE, 0, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Measure")
+        }
+    }
+}
+
+/** F-42: type the bearing of the locked line. */
+@Composable
+fun AngleDialog(current: Double?, decimalComma: Boolean, onSet: (Double) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(current?.let { "%.1f".format(it).let { s -> if (decimalComma) s.replace('.', ',') else s.replace(',', '.') } } ?: "") }
+    val v = text.replace(',', '.').toDoubleOrNull()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Lock the angle") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Angle from the plan's x-axis, counter-clockwise. 0° points right, 90° points up.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(text, { text = it }, suffix = { Text("°") }, singleLine = true, isError = v == null && text.isNotEmpty(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            }
+        },
+        confirmButton = { TextButton(onClick = { v?.let(onSet); onDismiss() }, enabled = v != null) { Text("Lock angle") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** A value in [unit] for a text field: "2,5" for 2,5 m, "250" for 250 cm; no trailing zeros. */
+fun fmtIn(metres: Double, unit: LengthUnit, comma: Boolean): String {
+    val v = metres / unit.metres
+    val s = java.math.BigDecimal(v).setScale(if (unit == LengthUnit.M) 3 else 1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    return if (comma) s.replace('.', ',') else s
+}
+
+/** m / cm / mm for every size field in a sheet. */
+@Composable
+fun UnitMenu(unit: LengthUnit, onUnit: (LengthUnit) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.height(56.dp)) {
+            Text(unit.symbol); Spacer(Modifier.width(4.dp)); AnimatedIcon(Lucide.ChevronDown, "Unit", IconMotion.NONE, 0, size = 18.dp)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            listOf(LengthUnit.M, LengthUnit.CM, LengthUnit.MM).forEach { u ->
+                androidx.compose.material3.DropdownMenuItem(text = { Text(u.symbol) }, onClick = { open = false; onUnit(u) })
+            }
+        }
+    }
+}
+
+/** Colours for areas and items: earthy and site-like, readable under the plan's lines; plus "Auto". */
+val PickColors: List<Long> = listOf(
+    0xFF4CAF50, 0xFF8BC34A, 0xFF2F855A, 0xFF1E88C8, 0xFF26A69A, 0xFFA0814F,
+    0xFF8D6E63, 0xFFE07B1F, 0xFFD84343, 0xFF9C6ADE, 0xFF5B6B7F, 0xFF9E9E9E,
+)
+
+/** Automatic area colour: a stable pick per area, so neighbours differ. */
+fun autoAreaColor(slotId: String): Color = Color(PickColors[(slotId.hashCode() and 0x7fffffff) % PickColors.size])
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun ColorRow(selected: Long?, auto: Color, onPick: (Long?) -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Swatch(auto, selected == null, "Auto") { onPick(null) }
+        PickColors.forEach { c -> Swatch(Color(c), selected == c, null) { onPick(c) } }
+    }
+}
+
+@Composable
+private fun Swatch(c: Color, on: Boolean, text: String?, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick, shape = androidx.compose.foundation.shape.CircleShape, color = c,
+        border = if (on) androidx.compose.foundation.BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface) else null,
+        modifier = Modifier.size(48.dp).let { m -> if (text == null) m.semantics { contentDescription = "Colour" + if (on) ", selected" else "" } else m },
+    ) {
+        if (text != null) androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+            Text(text, style = MaterialTheme.typography.labelMedium, color = Color.White)
+        }
+    }
+}
+
+/** F-47: rename an area and pick its fill. */
+@Composable
+fun AreaStyleDialog(name: String, color: Long?, auto: Color, onSave: (String, Long?) -> Unit, onDismiss: () -> Unit) {
+    var n by remember { mutableStateOf(name) }
+    var c by remember { mutableStateOf(color) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Name and colour") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(n, { n = it }, label = { Text("Name") }, placeholder = { Text("Lawn, terrace, bed …") }, singleLine = true)
+                ColorRow(c, auto) { c = it }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(n, c); onDismiss() }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** The shape itself as the tile icon: a parallelogram looks like a parallelogram. */
+@Composable
+private fun OutlineIcon(outline: List<dev.btcad.geometry.Vec2>, color: Color) {
+    androidx.compose.foundation.Canvas(Modifier.size(28.dp)) {
+        val p = androidx.compose.ui.graphics.Path()
+        outline.forEachIndexed { i, v ->
+            val x = (v.x.toFloat() + 0.5f) * size.width
+            val y = (0.5f - v.y.toFloat()) * size.height
+            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+        }
+        p.close()
+        drawPath(p, color, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    }
+}

@@ -1,0 +1,59 @@
+{
+  "extraKnownMarketplaces": {
+    "rea": {
+      "source": {
+        "source": "github",
+        "repo": "morluto/rea"
+      }
+    },
+    "android-skills": {
+      "source": {
+        "source": "github",
+        "repo": "rcosteira79/android-skills"
+      }
+    },
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "dietrichgebert/ponytail"
+      }
+    },
+    "ecc": {
+      "source": {
+        "source": "github",
+        "repo": "affaan-m/ECC"
+      }
+    },
+    "earthtojake": {
+      "source": {
+        "source": "github",
+        "repo": "earthtojake/text-to-cad",
+        "ref": "latest"
+      }
+    },
+    "impeccable": {
+      "source": {
+        "source": "github",
+        "repo": "pbakaus/impeccable"
+      }
+    },
+    "designer-skills": {
+      "source": {
+        "source": "github",
+        "repo": "Owl-Listener/designer-skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "rea@rea": true,
+    "android-skills@android-skills": true,
+    "ponytail@ponytail": true,
+    "ecc@ecc": true,
+    "text-to-cad@earthtojake": true,
+    "impeccable@impeccable": true,
+    "ui-design@designer-skills": true,
+    "interaction-design@designer-skills": true,
+    "visual-critique@designer-skills": true,
+    "prototyping-testing@designer-skills": true
+  }
+}
