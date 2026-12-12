@@ -69,6 +69,11 @@ fun SettingsScreen(vm: PlanViewModel, onBack: () -> Unit) {
                 Text("$name: ${Math.round(value * 100)} %", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
                 Slider(
                     value = value, valueRange = 0.5f..2f, steps = 5, // 50 % … 200 % in 25 % steps
+                    // the default inactive track is secondaryContainer, which is ink here: it made the empty part look full
+                    colors = androidx.compose.material3.SliderDefaults.colors(
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
                     onValueChange = { v -> if (name == "Text size") vm.setDrawingScale(v, ui.lineScale) else vm.setDrawingScale(ui.textScale, v) },
                 )
             }

@@ -72,6 +72,13 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.BottomSheetScaffold
+import androidx.compose.foundation.border
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -125,7 +132,7 @@ import dev.btcad.measure.Tolerance
 import dev.btcad.measure.device.ConnectionState
 
 /** Bottom sheet peek: active slot, live value and the three big buttons. */
-private val SheetPeek = 176.dp
+private val SheetPeek = 196.dp // fits the 46 sp readout and the 56 dp keys
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -200,6 +207,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
     BottomSheetScaffold(
         scaffoldState = sheet,
         // the peek must clear the system navigation bar (3-button nav is ~48 dp), or Shoot sits under Home
+        sheetContainerColor = MaterialTheme.colorScheme.surface,
         sheetPeekHeight = if (ui.render != null) SheetPeek + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp,
         // thinner handle than M3's 22 dp padding: the plan gets the height
         sheetDragHandle = {
@@ -208,10 +216,19 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
             }
         },
         topBar = {
-            // 48 dp instead of 64: the plan gets the height
+            // instrument header: plan name and a one-line status readout (direction A)
             TopAppBar(
-                title = { Text(ui.fileName ?: "BT Floorplan", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
-                expandedHeight = 48.dp,
+                title = {
+                    Column {
+                        Text(ui.fileName?.removeSuffix(".dxf") ?: "BT Floorplan", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        if (ui.render != null) Text(
+                            "${session.slots.count { it.effectiveValue != null }}/${session.slots.size} measured · ±${mm(ui.tolerance.metres, ui.decimalComma)} mm",
+                            style = TextStyle(fontFamily = dev.btcad.app.ui.MonoFamily, fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        )
+                    }
+                },
+                expandedHeight = 56.dp,
                 actions = {
                     LucideButton(Lucide.Undo2, "Undo", IconMotion.TWIST_BACK, vm::undo)
                     ThemeMenu(ui.theme, vm::setTheme)
@@ -234,7 +251,16 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
             Spacer(Modifier.navigationBarsPadding().height(16.dp))
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).background(if (ui.render == null) MaterialTheme.colorScheme.surface else ui.theme.palette().background)) { // no plan yet: the start screen is ordinary UI, not blueprint
+        // the plan is a card inside the chrome, like an instrument's display; the start screen is ordinary UI
+        Box(
+            Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.surface)
+                .then(
+                    if (ui.render == null) Modifier
+                    // hairline edge: in Sunlight the white plan would otherwise melt into the paper chrome
+                    else Modifier.padding(horizontal = 8.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp)).background(ui.theme.palette().background),
+                ),
+        ) {
             val render = ui.render
             when {
                 ui.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -247,7 +273,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                         onLongPress = { w, r, at -> vm.onLongPress(w, r, at.x, at.y) },
                         coveredTop = 64.dp, coveredBottom = 80.dp, // chips; mode rail (the sheet is outside this area)
                     )
-                    DeviceChip(device, Modifier.align(Alignment.TopStart).padding(12.dp), onClick = onOpenDevice)
+                    DeviceChip(device, Modifier.align(Alignment.TopStart).padding(10.dp), onClick = onOpenDevice)
                     ContextMenu(ui, session, vm, onStyleArea = { styleArea = it }, onDeleted = { what ->
                         scope.launch {
                             if (snackbar.showSnackbar("$what deleted", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) vm.undo()
@@ -264,8 +290,8 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                     }
                     // one floating pill for the map tools (like Planner 5D's right rail), not a stack of FABs
                     androidx.compose.material3.Surface(
-                        Modifier.align(Alignment.TopEnd).padding(12.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-                        tonalElevation = 3.dp, shadowElevation = 3.dp,
+                        Modifier.align(Alignment.TopEnd).padding(10.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp,
                     ) { Column(Modifier.padding(vertical = 4.dp)) {
                         LucideButton(Lucide.Scan, "Fit drawing", IconMotion.POP, { viewport.fitted = false })
                         LucideButton(Lucide.Plus, "Add an item", IconMotion.TURN_QUARTER, { vm.showLibrary(true) })
@@ -311,6 +337,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
     ui.keypadForSlot?.let { id ->
         KeypadDialog(
             slot = session.slot(id),
+            title = session.slot(id)?.let(session::nameOf),
             onDismiss = vm::closeKeypad,
             onSubmit = { input, unit, kind, label, source -> vm.submitManual(id, input, unit, kind, label, source) },
         )
@@ -426,7 +453,10 @@ private fun DeviceChip(state: ConnectionState, modifier: Modifier, onClick: () -
         ConnectionState.Disconnected -> palette.unmeasured to "No meter"
     }
     // the one way to the laser meter screen (the top bar no longer repeats it)
-    Surface(onClick = onClick, modifier = modifier.semantics { contentDescription = "Laser meter: $text" }, shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 2.dp) {
+    Surface(
+        onClick = onClick, modifier = modifier.semantics { contentDescription = "Laser meter: $text" }, shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer, shadowElevation = 2.dp,
+    ) {
         Row(Modifier.defaultMinSize(minHeight = 40.dp).padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
                 Icon(if (state is ConnectionState.Ready) Lucide.BluetoothConnected else Lucide.Bluetooth, null, Modifier.size(20.dp))
@@ -475,27 +505,28 @@ private fun ModeActions(ui: PlanUiState, vm: PlanViewModel, onTypeAngle: () -> U
     }
 }
 
-/** DESIGN §6: mode rail at the very bottom, one-handed reach. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** DESIGN §6: mode rail at the very bottom, one-handed reach. Direction A: a segmented bar in the chrome colour. */
 @Composable
 private fun ModeRail(mode: Mode, onMode: (Mode) -> Unit) {
     val labels = mapOf(Mode.SELECT to "Select", Mode.TWO_POINT to "2-Point", Mode.POLYGON to "Area", Mode.AUTO_CONNECT to "Connect")
     val icons = mapOf(Mode.SELECT to Lucide.MousePointer2, Mode.TWO_POINT to Lucide.Ruler, Mode.POLYGON to Lucide.Pentagon, Mode.AUTO_CONNECT to Lucide.Waypoints)
     var picks by remember { mutableIntStateOf(0) }
-    Surface(shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(4.dp)) {
-            Mode.entries.forEachIndexed { i, m ->
-                // icon above the label: four labels side by side squeezed "Connect" against the edge
-                SegmentedButton(
-                    selected = mode == m, onClick = { if (mode != m) picks++; onMode(m) },
-                    shape = SegmentedButtonDefaults.itemShape(i, Mode.entries.size),
-                    modifier = Modifier.height(48.dp),
-                    icon = {},
+    val cs = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(14.dp), color = cs.surface, shadowElevation = 3.dp) {
+        Row(Modifier.fillMaxWidth().padding(4.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Mode.entries.forEach { m ->
+                val on = mode == m
+                Column(
+                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (on) cs.secondaryContainer else Color.Transparent)
+                        .selectable(on, role = androidx.compose.ui.semantics.Role.Tab, onClick = { if (!on) picks++; onMode(m) }),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        AnimatedIcon(icons.getValue(m), null, IconMotion.POP, if (mode == m) picks else 0, size = 18.dp)
-                        Text(labels.getValue(m), maxLines = 1, style = MaterialTheme.typography.labelMedium, color = if (mode == m) MaterialTheme.colorScheme.onSurface else Color.Unspecified)
+                    val tint = if (on) cs.onSecondaryContainer else cs.onSurfaceVariant
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides tint) {
+                        AnimatedIcon(icons.getValue(m), null, IconMotion.POP, if (on) picks else 0, size = 18.dp)
                     }
+                    Text(labels.getValue(m), maxLines = 1, style = MaterialTheme.typography.labelMedium, color = tint)
                 }
             }
         }

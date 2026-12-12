@@ -8,6 +8,13 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import dev.btcad.app.R
 import dev.btcad.measure.SlotStatus
 
 /** DESIGN.md §2: Paper (indoor), Sun (high contrast outdoor), Night (dark). All values provisional (L0). */
@@ -67,15 +74,15 @@ val SunPalette = PaperPalette.copy(
     minLineWidthPx = 3f, monochrome = true, strokeScale = 1.6f, labelScale = 1.25f,
 )
 val NightPalette = CanvasPalette(
-    background = Color(0xFF101214), defaultLine = Color(0xFFE6E6E6), unmeasured = Color(0xFF9AA0A6),
+    background = Color(0xFF22262B), defaultLine = Color(0xFFE6E6E6), unmeasured = Color(0xFF9AA0A6),
     active = Color(0xFF8AB4F8), ok = Color(0xFF6DD58C), warn = Color(0xFFFFB74D), conflict = Color(0xFFF2B8B5),
-    computed = Color(0xFFCFBCFF), snap = Color(0xFFFF9E5E), labelHalo = Color(0xFF101214),
+    computed = Color(0xFFCFBCFF), snap = Color(0xFFFF9E5E), labelHalo = Color(0xFF22262B),
     minLineWidthPx = 1.5f, monochrome = false,
 )
 
 /** Status colours for light UI surfaces (sheet, dialogs, chips): Blueprint's light colours would vanish there. */
 val LightSurfacePalette = CanvasPalette(
-    background = Color(0xFFFAFAF7), defaultLine = Color(0xFF1A1A1A), unmeasured = Color(0xFF6B7280),
+    background = Color(0xFFFBFBF8), defaultLine = Color(0xFF13233B), unmeasured = Color(0xFF5B6676),
     active = Color(0xFF1F5FAF), ok = Color(0xFF1B7F3B), warn = Color(0xFFB26A00), conflict = Color(0xFFB3261E),
     computed = Color(0xFF7A4FB3), snap = Color(0xFFE8590C), labelHalo = Color(0xFFFAFAF7),
     minLineWidthPx = 1.5f, monochrome = false,
@@ -92,25 +99,47 @@ fun PlanTheme.palette() = when (this) {
 
 val LocalPalette = staticCompositionLocalOf { PaperPalette }
 
-// Every surface role is set: Material's defaults are lavender, which clashed with the blueprint blue.
+// Direction A "Instrument" (docs/design-demos/direction-approved.md): the chrome frames the plan like an instrument
+// panel. Light themes take B's drafting colours (paper, ink, survey blue); Night is graphite with a blue signal.
+// Every surface role is set: Material's defaults are lavender. secondaryContainer is the "selected" ink.
 private val LightScheme = lightColorScheme(
     primary = Color(0xFF1F5FAF), onPrimary = Color.White,
-    secondaryContainer = Color(0xFFD9E4F5), onSecondaryContainer = Color(0xFF0E2A52),
-    background = Color(0xFFFAFAF7), surface = Color(0xFFFAFAF7), surfaceVariant = Color(0xFFE3E6EA),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF4F5F4), surfaceContainer = Color(0xFFEEF0F2),
-    surfaceContainerHigh = Color(0xFFE8EAEC), surfaceContainerHighest = Color(0xFFE2E4E7),
-    outline = Color(0xFF6B7280), outlineVariant = Color(0xFFC9CDD2),
+    secondaryContainer = Color(0xFF13233B), onSecondaryContainer = Color(0xFFFBFBF8),
+    onSurface = Color(0xFF13233B), onSurfaceVariant = Color(0xFF4A5566), onBackground = Color(0xFF13233B),
+    background = Color(0xFFFBFBF8), surface = Color(0xFFFBFBF8), surfaceVariant = Color(0xFFE4E7EC),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF5F6F4), surfaceContainer = Color(0xFFEEF0F2),
+    surfaceContainerHigh = Color(0xFFE6E9ED), surfaceContainerHighest = Color(0xFFDFE3E8),
+    outline = Color(0xFF5B6676), outlineVariant = Color(0xFFC9CED6),
     error = Color(0xFFB3261E),
 )
 private val DarkScheme = darkColorScheme(
-    primary = Color(0xFF8AB4F8), onPrimary = Color(0xFF0B1A2E),
-    secondaryContainer = Color(0xFF233A5C), onSecondaryContainer = Color(0xFFD6E3FA),
-    background = Color(0xFF101214), surface = Color(0xFF101214), surfaceVariant = Color(0xFF2A2E34),
-    surfaceContainerLowest = Color(0xFF0B0C0E), surfaceContainerLow = Color(0xFF16181B), surfaceContainer = Color(0xFF1B1E22),
-    surfaceContainerHigh = Color(0xFF24272C), surfaceContainerHighest = Color(0xFF2E3238),
-    outline = Color(0xFF8B929C), outlineVariant = Color(0xFF41464E),
+    primary = Color(0xFF6EA8FE), onPrimary = Color(0xFF06152B),
+    // a deep blue for "selected": graphite on graphite was too faint for chips in dialogs
+    secondaryContainer = Color(0xFF1F3556), onSecondaryContainer = Color(0xFFD6E3FA),
+    onSurface = Color(0xFFF2F3F4), onSurfaceVariant = Color(0xFF9AA0A6), onBackground = Color(0xFFF2F3F4),
+    background = Color(0xFF141619), surface = Color(0xFF141619), surfaceVariant = Color(0xFF2A2E33),
+    surfaceContainerLowest = Color(0xFF0E1012), surfaceContainerLow = Color(0xFF181A1E), surfaceContainer = Color(0xFF1E2125),
+    surfaceContainerHigh = Color(0xFF24272B), surfaceContainerHighest = Color(0xFF2E3237),
+    outline = Color(0xFF8B929C), outlineVariant = Color(0xFF3A3F45),
     error = Color(0xFFF2B8B5),
 )
+
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun font(res: Int, w: Int) = Font(res, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
+
+/** Inter Tight for the UI, bundled so the look doesn't depend on the phone's system font (OFL, see assets/licenses). */
+val SansFamily = FontFamily((400..700 step 100).map { font(R.font.inter_tight, it) })
+/** JetBrains Mono for every number that is read off: readouts, deltas, lengths in lists (OFL). */
+val MonoFamily = FontFamily((400..700 step 100).map { font(R.font.jetbrains_mono, it) })
+
+private val AppTypography = Typography().run {
+    fun TextStyle.sans() = copy(fontFamily = SansFamily)
+    Typography(
+        displayLarge.sans(), displayMedium.sans(), displaySmall.sans(), headlineLarge.sans(), headlineMedium.sans(), headlineSmall.sans(),
+        titleLarge.sans().copy(fontWeight = FontWeight.SemiBold), titleMedium.sans().copy(fontWeight = FontWeight.SemiBold), titleSmall.sans(),
+        bodyLarge.sans(), bodyMedium.sans(), bodySmall.sans(), labelLarge.sans(), labelMedium.sans(), labelSmall.sans(),
+    )
+}
 
 @Composable
 fun BtCadTheme(theme: PlanTheme, content: @Composable () -> Unit) {
@@ -123,7 +152,7 @@ fun BtCadTheme(theme: PlanTheme, content: @Composable () -> Unit) {
             isAppearanceLightNavigationBars = theme != PlanTheme.NIGHT
         }
     }
-    MaterialTheme(colorScheme = if (theme == PlanTheme.NIGHT) DarkScheme else LightScheme) {
+    MaterialTheme(colorScheme = if (theme == PlanTheme.NIGHT) DarkScheme else LightScheme, typography = AppTypography) {
         androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides theme.uiPalette(), content = content)
     }
 }

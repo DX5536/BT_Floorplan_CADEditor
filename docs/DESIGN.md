@@ -14,11 +14,13 @@ Context that drives every decision:
 
 ## 2. Themes
 
+**Look (chosen 2026-12-13, `design-demos/direction-approved.md`): "Instrument".** The app frames the plan like the display of a measuring instrument: a header with the plan name and a one-line mono status ("6/13 measured · ±10 mm"), the plan as a rounded card (14 dp, hairline edge) inside the chrome, an ink pill for the meter, a segmented mode bar, a large mono readout with the unit at half size, and three filled 56 dp keys with the signal colour only on Shoot. Light themes use drafting colours (paper `#FBFBF8`, ink `#13233B`, survey blue `#1F5FAF`); Night is graphite `#141619` with a blue signal `#6EA8FE`.
+
 | Theme | Use | Canvas | Lines |
 |-------|-----|--------|-------|
 | **Paper** (default light) | Indoors | `#FAFAF7` warm white | Layer colours darkened for white (ACI 7 → `#1A1A1A`) |
 | **Sun** (high contrast) | Outdoors | `#FFFFFF` | Every line ≥ 1.5 dp, black; layer colour shown only as a 3 dp tick at segment midpoints; text weight +1 |
-| **Night** (dark) | Cellars, evenings | `#101214` | AutoCAD-like ACI palette on dark |
+| **Night** (dark) | Cellars, evenings | `#22262B` card in `#141619` chrome | AutoCAD-like ACI palette on dark |
 
 The theme switch is in the top bar, one tap. "Sun" can switch on automatically from the ambient light sensor (> 10 000 lux), with a manual override.
 
@@ -28,11 +30,14 @@ Semantic first. Brand hue is a restrained **survey blue**.
 
 | Token | Paper | Night | Meaning |
 |-------|-------|-------|---------|
-| `primary` | `#1F5FAF` | `#8AB4F8` | Actions, active slot |
-| `onPrimary` | `#FFFFFF` | `#0B1A2E` | |
-| `surface` | `#FAFAF7` | `#101214` | Canvas background |
-| `surfaceContainer` | `#EEF0F2` | `#1B1E22` | Sheets, bars |
-| `outline` | `#6B7280` | `#8B929C` | |
+| `primary` | `#1F5FAF` | `#6EA8FE` | Shoot, links, switches |
+| `onPrimary` | `#FFFFFF` | `#06152B` | |
+| `secondaryContainer` | `#13233B` ink | `#1F3556` deep blue | Selected mode, meter chip, selected chips and segments |
+| `onSurface` | `#13233B` | `#F2F3F4` | Text |
+| `surface` | `#FBFBF8` | `#141619` | Chrome: header, sheet, mode bar |
+| `surfaceContainerHigh` | `#E6E9ED` | `#24272B` | Keypad and Skip keys |
+| `outline` | `#5B6676` | `#8B929C` | |
+| `outlineVariant` | `#C9CED6` | `#3A3F45` | Hairline edge of the plan card |
 | `slot-unmeasured` | `#6B7280` dashed | `#9AA0A6` dashed | Slot exists, no reading |
 | `slot-active` | `#1F5FAF` + 4 dp halo | `#8AB4F8` | Waiting for the device |
 | `slot-ok` | `#1B7F3B` | `#6DD58C` | \|Δ\| ≤ tolerance |
@@ -45,13 +50,13 @@ Semantic first. Brand hue is a restrained **survey blue**.
 
 ## 4. Typography
 
-- UI: **Roboto Flex** (system M3). Numbers use **tabular figures** (`fontFeatureSettings = "tnum"`).
-- Measurement readouts: **Roboto Mono** 600, so digits don't jump while values stream in.
+- UI: **Inter Tight** (variable, bundled in `res/font`, OFL), titles SemiBold. Bundled so the look doesn't change with the phone's system font.
+- Numbers that are read off (readouts, Δ, list lengths, the header status): **JetBrains Mono** (variable, bundled, OFL) with tabular figures, so digits don't jump while values stream in.
 - Drawing text: map DXF styles to bundled **Open Sans / Open Sans Condensed** (they match the sample files), with Roboto Condensed as fallback.
 
 | Role | Size / line | Weight |
 |------|-------------|--------|
-| Live reading (bottom sheet) | 40 / 44 sp mono | 600 |
+| Live reading (bottom sheet) | 46 / 50 sp mono, unit 22 sp | 700 |
 | Slot label on canvas | 12 / 14 sp | 500 + 2 dp halo in the surface colour |
 | Body | 16 / 24 sp | 400 |
 | Caption (Δ, source) | 12 / 16 sp | 500 |

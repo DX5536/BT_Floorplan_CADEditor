@@ -56,6 +56,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -76,7 +80,7 @@ import dev.btcad.measure.SlotKind
 import dev.btcad.measure.SlotOrigin
 import dev.btcad.measure.SlotStatus
 
-private val Mono = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+private val Mono = TextStyle(fontFamily = dev.btcad.app.ui.MonoFamily, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
 
 enum class SlotFilter { ALL, UNMEASURED, MEASURED, CONFLICT }
 
@@ -114,7 +118,7 @@ fun MeasureSheetContent(
         Spacer(Modifier.padding(2.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             BigButton("Keypad", Icons.Default.Dialpad, Modifier.weight(1f)) { onKeypad(active?.id) }
-            BigButton("Shoot", Icons.Default.Bolt, Modifier.weight(1f), primary = true, onClick = onTrigger)
+            BigButton("Shoot", Icons.Default.Bolt, Modifier.weight(1.4f), primary = true, onClick = onTrigger)
             BigButton("Skip", Icons.Default.SkipNext, Modifier.weight(1f), onClick = onSkip)
         }
         if (active?.status == SlotStatus.CONFLICT && session.readingsOf(active.id).size > 1) {
@@ -195,7 +199,7 @@ private fun LastResult(s: MeasurementSlot, name: String, comma: Boolean, onMeasu
     val color = LocalPalette.current.status(s.status)
     Text("Last result · $name", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(s.effectiveValue?.let { Format.metres(it, comma) } ?: "", style = Mono.copy(fontSize = 40.sp, lineHeight = 44.sp), color = color)
+        Text(s.effectiveValue?.let { readout(Format.metres(it, comma)) } ?: AnnotatedString(""), style = Mono.copy(fontSize = 40.sp, lineHeight = 44.sp), color = color)
         Spacer(Modifier.width(12.dp))
         s.delta?.let { Text("Δ " + Format.delta(it, comma) + " " + glyph(s.status), style = Mono.copy(fontSize = 16.sp), color = color, modifier = Modifier.padding(bottom = 8.dp)) }
     }
@@ -228,8 +232,8 @@ private fun ActiveSlotHeader(active: MeasurementSlot?, session: SessionState, co
     val last = session.readingsOf(active.id).lastOrNull()
     Row(verticalAlignment = Alignment.Bottom) {
         Text(
-            if (active.effectiveValue == null) "—" else Format.metres(shown.toDouble(), comma),
-            style = Mono.copy(fontSize = 40.sp, lineHeight = 44.sp),
+            if (active.effectiveValue == null) AnnotatedString("—") else readout(Format.metres(shown.toDouble(), comma)),
+            style = Mono.copy(fontSize = 46.sp, lineHeight = 50.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp),
             color = if (active.effectiveValue == null) MaterialTheme.colorScheme.onSurfaceVariant else color,
             modifier = Modifier.semantics { contentDescription = "Measured ${active.effectiveValue ?: "nothing yet"}" },
         )
@@ -240,7 +244,10 @@ private fun ActiveSlotHeader(active: MeasurementSlot?, session: SessionState, co
     val ann = active.annotatedValue?.let { " · written ${Format.metres(it, comma)}" } ?: ""
     // compass bearing of the line once the plan has a north (F-50)
     val bearing = session.northDeg?.takeIf { active.points.size >= 2 }?.let { n -> " · bearing %.1f°".format(java.util.Locale.ROOT, dev.btcad.measure.bearingOf(n, active.points[0], active.points[1])).let { if (comma) it.replace('.', ',') else it } } ?: ""
-    Text((if (active.origin == dev.btcad.measure.SlotOrigin.SKETCH) "sketched " else "drawn ") + "$drawn$ann$bearing" + (active.note?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+    Text(
+        (if (active.origin == dev.btcad.measure.SlotOrigin.SKETCH) "sketched " else "drawn ") + "$drawn$ann$bearing" + (active.note?.let { " · $it" } ?: ""),
+        style = Mono.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /** An area: measured area once its sides and diagonals are in, and whether the corners are square (F-10, F-22). */
@@ -285,6 +292,13 @@ private fun AreaHeader(area: MeasurementSlot, session: SessionState, comma: Bool
     }
 }
 
+/** "10,578 m" with the unit at half size, like an instrument display: the digits are what you read. */
+private fun readout(text: String) = buildAnnotatedString {
+    val cut = text.lastIndexOf(' ').takeIf { it > 0 } ?: text.length
+    append(text.substring(0, cut))
+    withStyle(SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Medium)) { append(text.substring(cut)) }
+}
+
 private fun glyph(s: SlotStatus) = when (s) {
     SlotStatus.UNMEASURED -> "○"; SlotStatus.OK, SlotStatus.MEASURED -> "✓"; SlotStatus.WARN -> "!"; SlotStatus.CONFLICT -> "✕"
 }
@@ -318,8 +332,11 @@ private fun BigButton(label: String, icon: androidx.compose.ui.graphics.vector.I
     val content: @Composable () -> Unit = {
         Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(icon, null); Text(label, maxLines = 1) }
     }
-    if (primary) Button(onClick, modifier.heightIn(min = 56.dp), contentPadding = pad) { content() }
-    else OutlinedButton(onClick, modifier.heightIn(min = 56.dp), contentPadding = pad) { content() }
+    // instrument keys: square-ish, filled; the signal colour only on Shoot
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    val colors = if (primary) androidx.compose.material3.ButtonDefaults.buttonColors()
+    else androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface)
+    Button(onClick, modifier.heightIn(min = 56.dp), shape = shape, colors = colors, contentPadding = pad) { content() }
 }
 
 /** Manual / tape entry (F-08, F-09). slotId "" = new geometry-less slot (wall thickness etc.). */
@@ -328,6 +345,8 @@ private fun BigButton(label: String, icon: androidx.compose.ui.graphics.vector.I
 fun KeypadDialog(
     slot: MeasurementSlot?,
     onDismiss: () -> Unit,
+    /** The name the sheet shows ("Area 1 diagonal 1–4"); the stored label can be an old id like "S67 …". */
+    title: String? = null,
     onSubmit: (input: String, unit: LengthUnit, kind: SlotKind, label: String?, source: ReadingSource) -> Boolean,
 ) {
     var input by remember { mutableStateOf("") }
@@ -338,7 +357,7 @@ fun KeypadDialog(
     var error by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(slot?.label ?: if (slot != null) "Enter value" else "New manual measurement") },
+        title = { Text(title ?: slot?.label ?: if (slot != null) "Enter value" else "New manual measurement") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
