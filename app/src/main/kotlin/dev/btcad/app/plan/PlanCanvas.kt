@@ -1,5 +1,6 @@
 package dev.btcad.app.plan
 
+import androidx.compose.ui.graphics.luminance
 import android.graphics.Paint
 import android.os.SystemClock
 import android.provider.Settings
@@ -44,6 +45,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.IntSize
 import dev.btcad.app.ui.CanvasPalette
 import dev.btcad.app.ui.LocalPalette
+import dev.btcad.app.ui.palette
 import dev.btcad.geometry.AxisLock
 import dev.btcad.geometry.Preview
 import dev.btcad.geometry.SnapKind
@@ -143,11 +145,18 @@ fun PlanCanvas(
     onDragMove: (Vec2, Double) -> Unit,
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
+    /** Press and hold without moving (F-54): world point, hit radius, screen position for the menu. */
+    onLongPress: (Vec2, Double, Offset) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
     coveredTop: Dp = 0.dp,
     coveredBottom: Dp = 0.dp,
 ) {
-    val palette = LocalPalette.current
+    // the user's text size and line thickness (overflow menu) on top of the theme's own scales
+    val palette = ui.theme.palette().let { p ->
+        remember(p, ui.textScale, ui.lineScale) {
+            p.copy(labelScale = p.labelScale * ui.textScale, strokeScale = p.strokeScale * ui.lineScale, minLineWidthPx = p.minLineWidthPx * ui.lineScale)
+        }
+    }
     val density = LocalDensity.current
     val context = LocalContext.current
     val reducedMotion = remember {
@@ -157,6 +166,8 @@ fun PlanCanvas(
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val mode by rememberUpdatedState(ui.mode)
     val cbTap by rememberUpdatedState(onTap)
+    val cbLong by rememberUpdatedState(onLongPress)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val cbStart by rememberUpdatedState(onDragStart)
     val cbMove by rememberUpdatedState(onDragMove)
     val cbEnd by rememberUpdatedState(onDragEnd)
@@ -215,9 +226,20 @@ fun PlanCanvas(
                     var multi = false
                     var dragging = false
                     var rubberBand = false // a 2-point line is being drawn, or an item dragged, and not yet finished
+                    var held = false
+                    val t0 = android.os.SystemClock.uptimeMillis()
                     try {
                     while (true) {
-                        val ev = awaitPointerEvent()
+                        // still and unmoved: wait only until the long-press time, then open the context menu
+                        val left = viewConfiguration.longPressTimeoutMillis - (android.os.SystemClock.uptimeMillis() - t0)
+                        val ev = if (held || dragging || multi) awaitPointerEvent()
+                        else withTimeoutOrNull(left.coerceAtLeast(1)) { awaitPointerEvent() }
+                        if (ev == null) {
+                            held = true
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            cbLong(viewport.toWorld(model, start), (snapRadiusPx / viewport.scale).toDouble(), start)
+                            continue
+                        }
                         val pressed = ev.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
                         if (pressed.size >= 2) {
@@ -249,7 +271,7 @@ fun PlanCanvas(
                         }
                     }
                     val r = (snapRadiusPx / viewport.scale).toDouble()
-                    if (!dragging && !multi) cbTap(viewport.toWorld(model, start), r)
+                    if (!dragging && !multi && !held) cbTap(viewport.toWorld(model, start), r)
                     if (rubberBand) { rubberBand = false; cbEnd() }
                     } finally {
                         finger = null
@@ -260,10 +282,12 @@ fun PlanCanvas(
     ) {
         drawRect(palette.background)
         val pxPerDp = density.density
-        if (ui.effectiveGrid != GridStyle.OFF) drawGrid(model, viewport, palette, pxPerDp, ui.effectiveGrid == GridStyle.LINES)
+        // a turned dot grid reads as scattered specks, so a turned view always gets lines
+        if (ui.effectiveGrid != GridStyle.OFF) drawGrid(model, viewport, palette, pxPerDp, ui.effectiveGrid == GridStyle.LINES || viewport.rotation != 0f)
         drawScene(model, session, ui, viewport, palette, pxPerDp, textPaint, haloPaint, linePaint, monoPaint, pulse.value, snapScale.value)
-        drawScaleBar(viewport, palette, pxPerDp, monoPaint, haloPaint, topPx)
-        session.northDeg?.let { drawNorthArrow(it, viewport, palette, pxPerDp, monoPaint, haloPaint, topPx) }
+        // map conventions: scale bottom-left above the mode rail, north arrow top-right under the tool buttons
+        drawScaleBar(viewport, palette, pxPerDp, monoPaint, haloPaint, size.height - with(density) { coveredBottom.toPx() } - 20 * pxPerDp)
+        session.northDeg?.let { drawNorthArrow(it, viewport, palette, pxPerDp, monoPaint, haloPaint) }
 
         // Loupe: 120 dp circle, 2.5×, 96 dp above the finger while placing a point (DESIGN §6)
         val f = finger
@@ -360,7 +384,7 @@ private fun DrawScope.drawScene(
         if (s.kind == SlotKind.POLYGON) {
             val path = Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
             // the surface's own colour (picked or automatic, F-47); the outline keeps the status colour
-            drawPath(path, (s.color?.let { Color(it) } ?: autoAreaColor(s.id)).copy(alpha = 0.28f))
+            drawPath(path, palette.fill(s.color?.let { Color(it) } ?: autoAreaColor(s.id), 0.28f))
         }
         val effect = when {
             s.status == SlotStatus.UNMEASURED && s.origin == SlotOrigin.AUTO_CONNECT -> PathEffect.dashPathEffect(floatArrayOf(2 * dp, 4 * dp))
@@ -368,10 +392,10 @@ private fun DrawScope.drawScene(
             else -> null
         }
         for (i in 0 until pts.size - 1) {
-            if (isActive) drawLine(color.copy(alpha = 0.25f), pts[i], pts[i + 1], 10 * dp, StrokeCap.Round)
-            drawLine(color, pts[i], pts[i + 1], (if (isActive) 3.5f else 2.5f) * dp, StrokeCap.Round, pathEffect = effect)
+            if (isActive) drawLine(color.copy(alpha = 0.25f), pts[i], pts[i + 1], 10 * dp * palette.strokeScale, StrokeCap.Round)
+            drawLine(color, pts[i], pts[i + 1], (if (isActive) 3.5f else 2.5f) * dp * palette.strokeScale, StrokeCap.Round, pathEffect = effect)
         }
-        pts.take(if (s.kind == SlotKind.POLYGON) pts.size - 1 else pts.size).forEach { drawCircle(color, 3.5f * dp, it) }
+        pts.take(if (s.kind == SlotKind.POLYGON) pts.size - 1 else pts.size).forEach { drawCircle(color, 3.5f * dp * palette.strokeScale, it) }
 
         // hero pulse on the slot that just received a reading
         if (ui.landed?.first == s.id && pulse < 1f && s.kind != SlotKind.POLYGON) {
@@ -438,12 +462,17 @@ private fun DrawScope.drawScene(
         if (ui.mode != Mode.TWO_POINT) drawLabel(canvas, "${i + 1}", p + Offset(0f, -12 * dp), palette.snap, 12 * dp, monoPaint, haloPaint, palette, 0f)
     }
 
+    drawFencePosts(model, session, vp, dp)
+
     // ends of the selected line numbered 1 → 2: the direction its compass bearing is read in (F-50)
     session.activeSlot?.takeIf { it.kind != SlotKind.POLYGON && it.points.size >= 2 && ui.mode == Mode.SELECT }?.let { s ->
         val p1 = vp.toScreen(model, s.points[0]); val p2 = vp.toScreen(model, s.points[1])
         val d = (p2 - p1).let { if (it.getDistance() > 0f) it / it.getDistance() else Offset(1f, 0f) }
-        drawLabel(canvas, "1", p1 - d * (14 * dp) + Offset(0f, 4 * dp), palette.active, 12 * dp, monoPaint, haloPaint, palette, 0f)
-        drawLabel(canvas, "2", p2 + d * (14 * dp) + Offset(0f, 4 * dp), palette.active, 12 * dp, monoPaint, haloPaint, palette, 0f)
+        // filled badges: readable even when another label sits close
+        for ((n, at) in listOf("1" to p1 - d * (16 * dp), "2" to p2 + d * (16 * dp))) {
+            drawCircle(palette.active, 9 * dp, at)
+            drawLabel(canvas, n, at + Offset(0f, 4 * dp), palette.labelHalo, 12 * dp, monoPaint, haloPaint, palette.copy(labelHalo = palette.active), 0f)
+        }
     }
 
     // --- rubber band preview (F-06) ---
@@ -476,26 +505,17 @@ private fun DrawScope.drawItems(
             val start = item.center - ux * (w / 2)
             drawLine(color, vp.toScreen(model, start), vp.toScreen(model, start + ux * w), maxOf(2f * dp, (d * vp.scale).toFloat()), StrokeCap.Butt)
             if (selected) drawLine(palette.active.copy(alpha = 0.3f), vp.toScreen(model, start), vp.toScreen(model, start + ux * w), 12 * dp, StrokeCap.Round)
-            val ps = item.postSize ?: d
-            for (o in posts) {
-                val corners = dev.btcad.measure.corners(start + ux * o, ps, ps, item.rotationDeg).map { vp.toScreen(model, it) }
-                val half = maxOf(2.5f * dp, (ps * vp.scale / 2).toFloat())
-                val p = vp.toScreen(model, start + ux * o)
-                if (ps * vp.scale >= 5 * dp) {
-                    val path = Path().apply { moveTo(corners[0].x, corners[0].y); corners.drop(1).forEach { lineTo(it.x, it.y) }; close() }
-                    drawPath(path, color)
-                } else drawRect(color, Offset(p.x - half, p.y - half), androidx.compose.ui.geometry.Size(half * 2, half * 2))
-            }
+            drawFencePosts(model, session, vp, dp, item.id)
         } else if (item.round) {
             val r = (w / 2 * vp.scale).toFloat()
-            drawCircle(color.copy(alpha = 0.16f), r, c)
+            drawCircle(palette.fill(color, 0.16f), r, c)
             drawCircle(color, r, c, style = Stroke((if (selected) 3f else 1.5f) * dp))
             drawCircle(color, 2.5f * dp, c) // trunk / centre
         } else {
             val pts = session.itemCorners(item.id)!!.map { vp.toScreen(model, it) }
             val path = Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
             // walls are solid; everything else a light footprint
-            drawPath(path, color.copy(alpha = if (item.asset.endsWith("wall")) 0.75f else 0.16f))
+            drawPath(path, if (item.asset.endsWith("wall")) color.copy(alpha = 0.75f) else palette.fill(color, 0.16f))
             drawPath(path, color, style = Stroke((if (selected) 3f else 1.5f) * dp))
         }
         if (selected) drawCircle(palette.active.copy(alpha = 0.18f), 10 * dp, c)
@@ -537,13 +557,13 @@ private fun DrawScope.drawGrid(model: RenderModel, vp: Viewport, palette: Canvas
     }
 }
 
-/** Scale bar top-left under the meter chip (the bottom is busy with mode actions), a round length 56–140 dp long. */
-private fun DrawScope.drawScaleBar(vp: Viewport, palette: CanvasPalette, dp: Float, mono: Paint, halo: Paint, coveredTop: Float) {
+/** Scale bar bottom-left just above the mode rail, as on a map: a round length 56–140 dp long. */
+private fun DrawScope.drawScaleBar(vp: Viewport, palette: CanvasPalette, dp: Float, mono: Paint, halo: Paint, baseline: Float) {
     val steps = listOf(0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0)
     val len = steps.firstOrNull { it * vp.scale >= 56 * dp } ?: return
     val px = (len * vp.scale).toFloat()
     val x0 = 16 * dp
-    val y = coveredTop + 68 * dp
+    val y = baseline
     val color = palette.defaultLine
     drawLine(palette.labelHalo, Offset(x0, y), Offset(x0 + px, y), 6 * dp, StrokeCap.Round)
     drawLine(color, Offset(x0, y), Offset(x0 + px, y), 2 * dp, StrokeCap.Round)
@@ -617,10 +637,11 @@ private fun rotatedBox(x: Float, y: Float, dx: Float, dy: Float, halfW: Float, h
 }
 
 private fun drawLabel(
-    canvas: android.graphics.Canvas, text: String, at: Offset, color: Color, sizePx: Float,
+    canvas: android.graphics.Canvas, text: String, at: Offset, color: Color, baseSizePx: Float,
     paint: Paint, halo: Paint, palette: CanvasPalette, rotationDeg: Float, offsetUp: Float = 0f,
     placed: MutableList<android.graphics.RectF>? = null,
 ) {
+    val sizePx = baseSizePx * palette.labelScale
     paint.textSize = sizePx; paint.textAlign = Paint.Align.CENTER; paint.color = color.toArgb()
     if (placed != null) {
         // axis-aligned box around the rotated label; good enough to stop labels piling up
@@ -693,8 +714,9 @@ fun visibleObjects(st: SessionState, hidden: Set<String>): SessionState {
 }
 
 /** North arrow under the scale bar (F-50): points where north is on screen, whatever the view rotation. */
-private fun DrawScope.drawNorthArrow(northDeg: Double, vp: Viewport, palette: CanvasPalette, dp: Float, mono: Paint, halo: Paint, coveredTop: Float) {
-    val c = Offset(36 * dp, coveredTop + 112 * dp)
+private fun DrawScope.drawNorthArrow(northDeg: Double, vp: Viewport, palette: CanvasPalette, dp: Float, mono: Paint, halo: Paint) {
+    // under the tool pill (12 dp margin + 3 × 48 dp buttons + padding)
+    val c = Offset(size.width - 40 * dp, 212 * dp)
     val a = Math.toRadians(northDeg) + vp.rotation
     val dir = Offset(cos(a).toFloat(), -sin(a).toFloat())
     val side = Offset(-dir.y, dir.x)
@@ -711,3 +733,35 @@ private fun DrawScope.drawNorthArrow(northDeg: Double, vp: Viewport, palette: Ca
     drawPath(head, palette.defaultLine)
     drawLabel(drawContext.canvas.nativeCanvas, "N", c + dir * (r + 12 * dp) + Offset(0f, 5 * dp), palette.defaultLine, 13 * dp, mono, halo, palette, 0f)
 }
+
+/** Square posts at their real size (F-46); drawn again after the size lines so the posts stay on top. */
+private fun DrawScope.drawFencePosts(model: RenderModel, session: SessionState, vp: Viewport, dp: Float, only: String? = null) {
+    for (item in session.items) {
+        if (only != null && item.id != only) continue
+        val (w, d) = session.itemSize(item.id) ?: continue
+        val posts = item.postOffsets(w)
+        if (posts.isEmpty()) continue
+        val color = item.color?.let { Color(it) } ?: itemColor(OutdoorAssets.byId(item.asset)?.group)
+        val r = Math.toRadians(item.rotationDeg)
+        val ux = Vec2(kotlin.math.cos(r), kotlin.math.sin(r))
+        val start = item.center - ux * (w / 2)
+        val ps = item.postSize ?: d
+        for (o in posts) {
+            val corners = dev.btcad.measure.corners(start + ux * o, ps, ps, item.rotationDeg).map { vp.toScreen(model, it) }
+            val half = maxOf(2.5f * dp, (ps * vp.scale / 2).toFloat())
+            val p = vp.toScreen(model, start + ux * o)
+            if (ps * vp.scale >= 5 * dp) {
+                val path = Path().apply { moveTo(corners[0].x, corners[0].y); corners.drop(1).forEach { lineTo(it.x, it.y) }; close() }
+                drawPath(path, color)
+            } else drawRect(color, Offset(p.x - half, p.y - half), androidx.compose.ui.geometry.Size(half * 2, half * 2))
+        }
+    }
+}
+
+/**
+ * Fill for surfaces and item footprints. On a dark plan (Blueprint, Night) the dark-ish pick colours at low alpha
+ * all but vanished, so there they are lightened and drawn about twice as strong.
+ */
+private fun CanvasPalette.fill(c: Color, alpha: Float): Color =
+    if (background.luminance() < 0.3f) androidx.compose.ui.graphics.lerp(c, Color.White, 0.3f).copy(alpha = (alpha * 2.2f).coerceAtMost(0.65f))
+    else c.copy(alpha = alpha)

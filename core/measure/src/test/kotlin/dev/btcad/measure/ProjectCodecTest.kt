@@ -18,7 +18,7 @@ class ProjectCodecTest {
         s.select(d.id)
         s.onDeviceReading(dev.btcad.measure.device.DeviceReading(dev.btcad.measure.device.DeviceValueKind.LENGTH, 9.876, ReadingSource.LASER, "C0 55"))
         s.startQueue(listOf(d.id))
-        return Project("plan ä.dxf", "abc123", Tolerance.GARDEN, s.state.value)
+        return Project("plan ä.dxf", "abc123", Tolerance.EXTERIOR, s.state.value)
     }
 
     @Test fun `round trip keeps every slot, reading and selection`() {
@@ -49,7 +49,7 @@ class ProjectCodecTest {
         val p = sample()
         val s = MeasurementSession()
         s.restore(ProjectCodec.decode(ProjectCodec.encode(p))!!.state, p.tolerance)
-        assertEquals(Tolerance.GARDEN, s.tolerance)
+        assertEquals(Tolerance.EXTERIOR, s.tolerance)
         val measured = s.state.value.slots.first()
         assertEquals(SlotStatus.OK, measured.status, "9,876 against 9,875 drawn is within the garden tolerance")
         assertEquals(9.876, measured.effectiveValue!!, 1e-12)

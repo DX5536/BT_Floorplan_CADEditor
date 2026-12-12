@@ -25,7 +25,7 @@ class ReportTest {
     }
 
     private fun report() = Report.build(
-        session().state.value, fileName = "Lageplan.dxf", tolerance = Tolerance.BUILDING, meter = "ZHENBING A-100",
+        session().state.value, fileName = "Lageplan.dxf", tolerance = Tolerance.custom(0.005), meter = "ZHENBING A-100",
         decimalComma = true, zone = java.time.ZoneOffset.UTC,
     )
 

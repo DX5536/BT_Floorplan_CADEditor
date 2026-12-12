@@ -1,5 +1,14 @@
 package dev.btcad.app.plan
 
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.ContentCopy
+import dev.btcad.measure.nameOf
+import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
@@ -99,6 +108,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.btcad.app.ui.LocalPalette
+import dev.btcad.app.ui.palette
 import dev.btcad.app.ui.AnimatedIcon
 import dev.btcad.app.ui.IconMotion
 import dev.btcad.app.ui.Lucide
@@ -137,6 +147,8 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
     }
     var showLayers by remember { mutableStateOf(false) }
     var showNorth by remember { mutableStateOf(false) }
+    var showSite by remember { mutableStateOf(false) }
+    var showSizes by remember { mutableStateOf(false) }
     var showAngle by remember { mutableStateOf(false) }
     var styleArea by remember { mutableStateOf<String?>(null) }
 
@@ -194,17 +206,15 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
             }
         },
         topBar = {
+            // 48 dp instead of 64: the plan gets the height
             TopAppBar(
-                title = { Text(ui.fileName ?: "BT Floorplan", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(ui.fileName ?: "BT Floorplan", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
+                expandedHeight = 48.dp,
                 actions = {
                     LucideButton(Lucide.Undo2, "Undo", IconMotion.TWIST_BACK, vm::undo)
-                    LucideButton(
-                        if (ui.theme == PlanTheme.entries.last()) Lucide.Moon else Lucide.Sun, "Theme: ${ui.theme.name.lowercase()}", IconMotion.SPIN,
-                        { vm.setTheme(PlanTheme.entries[(ui.theme.ordinal + 1) % PlanTheme.entries.size]) },
-                    )
+                    ThemeMenu(ui.theme, vm::setTheme)
                     LucideButton(Lucide.Layers, "Layers", IconMotion.NUDGE_UP, { showLayers = true }, enabled = ui.render != null)
-                    LucideButton(if (device is ConnectionState.Ready) Lucide.BluetoothConnected else Lucide.Bluetooth, "Device", IconMotion.WIGGLE, onOpenDevice)
-                    OverflowMenu(vm, ui, onOpen = { openDoc.launch(arrayOf("*/*")) }, onNorth = { showNorth = true })
+                    OverflowMenu(vm, ui, onOpen = { openDoc.launch(arrayOf("*/*")) }, onNorth = { showNorth = true }, onSite = { showSite = true }, onSizes = { showSizes = true })
                 },
             )
         },
@@ -221,7 +231,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
             Spacer(Modifier.navigationBarsPadding().height(16.dp))
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).background(LocalPalette.current.background)) {
+        Box(Modifier.fillMaxSize().padding(padding).background(ui.theme.palette().background)) {
             val render = ui.render
             when {
                 ui.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -231,9 +241,24 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
                     PlanCanvas(
                         render, session, ui, viewport,
                         onTap = vm::onTap, onDragStart = vm::onDragStart, onDragMove = vm::onDragMove, onDragEnd = vm::onDragEnd, onDragCancel = vm::onDragCancel,
-                        coveredTop = 72.dp, coveredBottom = 88.dp, // chips; mode rail (the sheet is outside this area)
+                        onLongPress = { w, r, at -> vm.onLongPress(w, r, at.x, at.y) },
+                        coveredTop = 64.dp, coveredBottom = 80.dp, // chips; mode rail (the sheet is outside this area)
                     )
                     DeviceChip(device, Modifier.align(Alignment.TopStart).padding(12.dp), onClick = onOpenDevice)
+                    ContextMenu(ui, session, vm, onStyleArea = { styleArea = it }, onDeleted = { what ->
+                        scope.launch {
+                            if (snackbar.showSnackbar("$what deleted", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) vm.undo()
+                        }
+                    })
+                    ui.moving?.let {
+                        // "Move…" from the long-press menu: next tap places it
+                        Surface(Modifier.align(Alignment.TopCenter).padding(top = 64.dp), shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 3.dp) {
+                            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Tap where it should go", style = MaterialTheme.typography.labelLarge)
+                                TextButton(onClick = vm::cancelMove) { Text("Cancel") }
+                            }
+                        }
+                    }
                     // one floating pill for the map tools (like Planner 5D's right rail), not a stack of FABs
                     androidx.compose.material3.Surface(
                         Modifier.align(Alignment.TopEnd).padding(12.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
@@ -295,7 +320,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
             LaunchedEffect(id) { vm.closePhoto() }
         } else {
             val numbers = remember(session) { session.slotNumbers() }
-            fun name(slotId: String) = session.slot(slotId)?.let { s -> displayName(s) + (numbers[s.id]?.let { " ($it)" } ?: "") }
+            fun name(slotId: String) = session.slot(slotId)?.let { s -> session.nameOf(s) + (numbers[s.id]?.let { " ($it)" } ?: "") }
             PhotoEditor(
                 photo = p, number = session.photos.indexOf(p) + 1, base = base,
                 loadOriginal = { PhotoFiles.load(java.io.File(dir, p.file)) },
@@ -325,6 +350,8 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
         }
     }
     if (showAngle) AngleDialog(ui.angleLockDeg, ui.decimalComma, onSet = vm::setAngleLock, onDismiss = { showAngle = false })
+    if (showSizes) DrawingSizeDialog(ui.textScale, ui.lineScale, vm::setDrawingScale) { showSizes = false }
+    if (showSite) SiteLocationDialog(session.site, onSet = vm::setSite, onDismiss = { showSite = false })
     if (showNorth) NorthDialog(session, ui.northUp, ui.decimalComma, onSave = { b, up -> vm.setNorth(b, up); showNorth = false },
         onNorthUp = vm::setNorthUp, onClear = { vm.clearNorth(); showNorth = false }, onDismiss = { showNorth = false })
 
@@ -341,7 +368,9 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit) {
 }
 
 @Composable
-private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit, onNorth: () -> Unit) {
+private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit, onNorth: () -> Unit, onSite: () -> Unit, onSizes: () -> Unit) {
+    var customTol by remember { mutableStateOf(false) }
+    if (customTol) CustomToleranceDialog(ui.tolerance, ui.decimalComma, onSet = { vm.setTolerance(it); customTol = false }) { customTol = false }
     var open by remember { mutableStateOf(false) }
     LucideButton(Lucide.EllipsisVertical, "More", IconMotion.NUDGE_UP, { open = true })
     // grouped: plan file, measuring, view, settings; radios and checkboxes show state instead of typed symbols
@@ -359,6 +388,10 @@ private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit,
             leadingIcon = { Icon(Lucide.Grid3x3, null) }, onClick = { vm.cycleGrid() }, enabled = ui.render != null,
         )
         DropdownMenuItem(
+            text = { Text("Text and line size…") },
+            leadingIcon = { Icon(Icons.Default.FormatSize, null) }, onClick = { open = false; onSizes() },
+        )
+        DropdownMenuItem(
             text = { Text("Snap to grid") },
             leadingIcon = { androidx.compose.material3.Checkbox(checked = ui.snapToGrid, onCheckedChange = null) },
             onClick = { vm.toggleSnapToGrid() }, enabled = ui.render != null,
@@ -367,14 +400,24 @@ private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit,
             text = { Text("North and compass…") },
             leadingIcon = { Icon(Lucide.Compass, null) }, onClick = { open = false; onNorth() }, enabled = ui.render != null,
         )
+        DropdownMenuItem(
+            text = { Text("Site location (GPS)…") },
+            leadingIcon = { Icon(Icons.Default.Place, null) }, onClick = { open = false; onSite() }, enabled = ui.render != null,
+        )
         HorizontalDivider()
-        Tolerance.entries.forEach { t ->
+        Tolerance.PRESETS.forEach { t ->
             DropdownMenuItem(
-                text = { Text("Tolerance ${t.name.lowercase()} ±${(t.metres * 1000).toInt()} mm") },
+                text = { Text("Tolerance ${t.name} ±${mm(t.metres, ui.decimalComma)} mm") },
                 leadingIcon = { androidx.compose.material3.RadioButton(selected = ui.tolerance == t, onClick = null) },
                 onClick = { vm.setTolerance(t) },
             )
         }
+        val custom = ui.tolerance !in Tolerance.PRESETS
+        DropdownMenuItem(
+            text = { Text(if (custom) "Tolerance custom ±${mm(ui.tolerance.metres, ui.decimalComma)} mm…" else "Custom tolerance…") },
+            leadingIcon = { androidx.compose.material3.RadioButton(selected = custom, onClick = null) },
+            onClick = { open = false; customTol = true },
+        )
         DropdownMenuItem(text = { Text(if (ui.decimalComma) "Decimal comma: 1,575" else "Decimal dot: 1.575") }, onClick = vm::toggleDecimalComma)
     }
 }
@@ -408,9 +451,13 @@ private fun DeviceChip(state: ConnectionState, modifier: Modifier, onClick: () -
         is ConnectionState.Error -> palette.conflict to state.message
         ConnectionState.Disconnected -> palette.unmeasured to "No meter"
     }
-    Surface(onClick = onClick, modifier = modifier, shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 2.dp) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).background(dot, CircleShape))
+    // the one way to the laser meter screen (the top bar no longer repeats it)
+    Surface(onClick = onClick, modifier = modifier.semantics { contentDescription = "Laser meter: $text" }, shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 2.dp) {
+        Row(Modifier.defaultMinSize(minHeight = 40.dp).padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                Icon(if (state is ConnectionState.Ready) Lucide.BluetoothConnected else Lucide.Bluetooth, null, Modifier.size(20.dp))
+                Box(Modifier.size(8.dp).align(Alignment.BottomEnd).background(dot, CircleShape))
+            }
             Spacer(Modifier.size(8.dp))
             Text(text, style = MaterialTheme.typography.labelLarge)
         }
@@ -464,12 +511,18 @@ private fun ModeRail(mode: Mode, onMode: (Mode) -> Unit) {
     Surface(shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(4.dp)) {
             Mode.entries.forEachIndexed { i, m ->
+                // icon above the label: four labels side by side squeezed "Connect" against the edge
                 SegmentedButton(
                     selected = mode == m, onClick = { if (mode != m) picks++; onMode(m) },
                     shape = SegmentedButtonDefaults.itemShape(i, Mode.entries.size),
-                    modifier = Modifier.height(52.dp),
-                    icon = { AnimatedIcon(icons.getValue(m), null, IconMotion.POP, if (mode == m) picks else 0, size = 18.dp) },
-                ) { Text(labels.getValue(m), maxLines = 1, color = if (mode == m) MaterialTheme.colorScheme.onSurface else Color.Unspecified) }
+                    modifier = Modifier.height(48.dp),
+                    icon = {},
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        AnimatedIcon(icons.getValue(m), null, IconMotion.POP, if (mode == m) picks else 0, size = 18.dp)
+                        Text(labels.getValue(m), maxLines = 1, style = MaterialTheme.typography.labelMedium, color = if (mode == m) MaterialTheme.colorScheme.onSurface else Color.Unspecified)
+                    }
+                }
             }
         }
     }
@@ -501,7 +554,7 @@ private fun LayersList(
         leadingIcon = { Icon(Lucide.Search, null) }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     )
     @Composable
-    fun LayerRow(key: String, name: String, sub: String?, id: String?, isTop: Boolean = true, isBottom: Boolean = true, above: String? = null, below: String? = null) {
+    fun LayerRow(key: String, name: String, sub: String?, id: String?, isTop: Boolean = true, isBottom: Boolean = true, above: String? = null, below: String? = null, reorder: Boolean = true) {
         val shown = key !in hidden
         val lifted = id != null && id == dragging
         val aboveNow by androidx.compose.runtime.rememberUpdatedState(above)
@@ -527,7 +580,7 @@ private fun LayersList(
             if (id != null) {
                 IconButton(onClick = { renaming = id to name }) { Icon(Lucide.Pencil, "Rename $name") }
                 // grip: drag up = drawn on top. TalkBack gets move up/down actions instead of the drag.
-                Box(
+                if (reorder) Box(
                     Modifier.size(48.dp)
                         .semantics {
                             contentDescription = "Reorder $name"
@@ -571,6 +624,19 @@ private fun LayersList(
             }
         }
     }
+    // lines: distances and area sides/diagonals; item size lines stay with their item (F-48)
+    val itemSlots = session.items.flatMap { listOfNotNull(it.widthSlot, it.depthSlot) }.toSet()
+    val lines = session.slots.filter { it.kind != dev.btcad.measure.SlotKind.POLYGON && it.points.size >= 2 && it.id !in itemSlots }
+    val lineRows = lines.mapIndexed { i, l -> l to (if (l.label == null) "Line ${i + 1}" else session.nameOf(l)) }.filter { match(it.second) }
+    if (lineRows.isNotEmpty()) {
+        Text("Lines", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        lineRows.forEach { (l, n) ->
+            val v = l.effectiveValue ?: l.drawnValue.takeIf { !it.isNaN() }
+            androidx.compose.runtime.key(l.id) {
+                LayerRow(objectLayer(l.id), n, v?.let { (if (l.effectiveValue != null) "" else "drawn ") + dev.btcad.measure.Format.metres(it, true) }, l.id, reorder = false)
+            }
+        }
+    }
     val itemRows = session.items.reversed().filter { match(it.label) }
     if (itemRows.isNotEmpty()) {
         // shortcut: items always draw above surfaces; order only within each group, add a shared z-order if a surface must cover an item
@@ -587,7 +653,7 @@ private fun LayersList(
         Text("Drawing layers", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
         dxf.forEach { LayerRow(it, it, null, null) }
     }
-    if (areaRows.isEmpty() && itemRows.isEmpty() && dxf.isEmpty()) Text("No layer matches “${query.trim()}”", modifier = Modifier.padding(vertical = 12.dp))
+    if (areaRows.isEmpty() && lineRows.isEmpty() && itemRows.isEmpty() && dxf.isEmpty()) Text("No layer matches “${query.trim()}”", modifier = Modifier.padding(vertical = 12.dp))
     renaming?.let { (id, old) ->
         // old name selected and focused: typing replaces it
         var text by remember(id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(old, androidx.compose.ui.text.TextRange(0, old.length))) }
@@ -636,20 +702,135 @@ private fun NorthDialog(
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                // no compass at hand: read the phone's own (F-51)
+                var phone by remember { mutableStateOf(false) }
+                if (!phone) TextButton(onClick = { phone = true }) { Icon(Lucide.Smartphone, null); Spacer(Modifier.width(8.dp)); Text("Use the phone as a compass") }
+                else PhoneCompass(
+                    if (line != null) "Lay the phone flat on the wall, top edge pointing from end 1 to end 2."
+                    else "Lay the phone flat, top edge pointing to where the top of the plan is on site.",
+                ) { b -> text = fmt(b); phone = false }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
                     .clickable { up = !up; if (session.northDeg != null && bearing == null) onNorthUp(up) }) {
                     Checkbox(checked = up, onCheckedChange = null)
                     Spacer(Modifier.width(12.dp))
                     Text("Turn the plan so north is up")
                 }
+                // kept out of the button row: three buttons wrapped onto two lines
+                if (session.northDeg != null) TextButton(onClick = onClear, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Remove north from this plan") }
             }
         },
         confirmButton = { TextButton(onClick = { bearing?.let { onSave(it, up) } }, enabled = bearing != null) { Text("Set north") } },
-        dismissButton = {
-            Row {
-                if (session.northDeg != null) TextButton(onClick = onClear) { Text("Remove north") }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Plan theme picker: three named choices, since Paper and Sunlight look alike on an empty sketch. */
+@Composable
+private fun ThemeMenu(theme: PlanTheme, onPick: (PlanTheme) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    fun icon(t: PlanTheme) = when (t) { PlanTheme.PAPER -> Lucide.PencilRuler; PlanTheme.SUN -> Lucide.Contrast; PlanTheme.NIGHT -> Lucide.Moon }
+    fun name(t: PlanTheme) = when (t) { PlanTheme.PAPER -> "Blueprint"; PlanTheme.SUN -> "Sunlight, high contrast"; PlanTheme.NIGHT -> "Night" }
+    Box {
+        LucideButton(icon(theme), "Theme: ${name(theme)}", IconMotion.SPIN, { open = true })
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            PlanTheme.entries.forEach { t ->
+                DropdownMenuItem(
+                    text = { Text(name(t)) },
+                    leadingIcon = { Icon(icon(t), null) },
+                    trailingIcon = { androidx.compose.material3.RadioButton(selected = t == theme, onClick = null) },
+                    onClick = { open = false; onPick(t) },
+                )
+            }
+        }
+    }
+}
+
+/** Label size and line thickness on the plan; applies live, saved with the other view settings. */
+@Composable
+private fun DrawingSizeDialog(text: Float, line: Float, onChange: (Float, Float) -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Text and line size") },
+        text = {
+            Column {
+                for ((name, value) in listOf("Text size" to text, "Line thickness" to line)) {
+                    Text("$name: ${Math.round(value * 100)} %", style = MaterialTheme.typography.titleSmall)
+                    androidx.compose.material3.Slider(
+                        value = value, valueRange = 0.5f..2f, steps = 5, // 50 % … 200 % in 25 % steps
+                        onValueChange = { v -> if (name == "Text size") onChange(v, line) else onChange(text, v) },
+                    )
+                }
+                Text("Changes the labels and lines on the plan only, not the DXF or the export.", style = MaterialTheme.typography.bodySmall)
             }
         },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        dismissButton = { TextButton(onClick = { onChange(1f, 1f) }, enabled = text != 1f || line != 1f) { Text("Reset") } },
     )
+}
+
+private fun mm(metres: Double, comma: Boolean): String =
+    java.math.BigDecimal(metres * 1000).setScale(1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().let { if (comma) it.replace('.', ',') else it }
+
+/** Tolerance in millimetres the user types (F-37); 0.5–1000 mm. */
+@Composable
+private fun CustomToleranceDialog(current: Tolerance, comma: Boolean, onSet: (Tolerance) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(mm(current.metres, comma)) }
+    val value = text.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.5..1000.0 }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Custom tolerance") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("A reading that differs from the drawing by more than this is marked WARN; more than 3 times this is a CONFLICT.")
+                androidx.compose.material3.OutlinedTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    label = { Text("Tolerance") }, suffix = { Text("mm") },
+                    isError = value == null,
+                    supportingText = { if (value == null) Text("Enter 0,5 to 1000 mm") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { value?.let { onSet(Tolerance.custom(it / 1000)) } }, enabled = value != null) { Text("Use ±${text} mm") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Long-press menu at the finger (F-54): the common edits without opening sheets. */
+@Composable
+private fun ContextMenu(ui: PlanUiState, session: dev.btcad.measure.SessionState, vm: PlanViewModel, onStyleArea: (String) -> Unit, onDeleted: (String) -> Unit) {
+    val t = ui.context ?: return
+    val (x, y) = ui.contextAt ?: return
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val title = when (t) {
+        is ContextTarget.Item -> session.items.firstOrNull { it.id == t.id }?.label ?: "Item"
+        is ContextTarget.Area -> session.slot(t.id)?.let(session::nameOf) ?: "Area"
+        is ContextTarget.Line -> session.slot(t.id)?.let(session::nameOf) ?: "Line"
+        is ContextTarget.Point -> "Point of " + (session.slot(t.slotId)?.let(session::nameOf) ?: "line")
+    }
+    val dxf = t is ContextTarget.Line && session.slot(t.id)?.origin == dev.btcad.measure.SlotOrigin.DXF_DIMENSION
+    Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt()) }) {
+        DropdownMenu(true, onDismissRequest = vm::closeContext, offset = with(density) { androidx.compose.ui.unit.DpOffset(0.dp, 8.dp) }) {
+            Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            HorizontalDivider()
+            when (t) {
+                is ContextTarget.Item -> {
+                    DropdownMenuItem(text = { Text("Edit…") }, leadingIcon = { Icon(Lucide.Pencil, null) }, onClick = { vm.closeContext(); vm.openItem(t.id) })
+                    DropdownMenuItem(text = { Text("Duplicate") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { vm.closeContext(); vm.duplicateItem(t.id) })
+                    DropdownMenuItem(text = { Text("Move…") }, leadingIcon = { Icon(Icons.Default.OpenWith, null) }, onClick = { vm.startMove(t) })
+                }
+                is ContextTarget.Point -> DropdownMenuItem(text = { Text("Move…") }, leadingIcon = { Icon(Icons.Default.OpenWith, null) }, onClick = { vm.startMove(t) })
+                is ContextTarget.Area -> {
+                    DropdownMenuItem(text = { Text("Name and colour…") }, leadingIcon = { Icon(Lucide.Pencil, null) }, onClick = { vm.closeContext(); onStyleArea(t.id) })
+                    DropdownMenuItem(text = { Text("Measure it") }, leadingIcon = { Icon(Lucide.Ruler, null) }, onClick = { vm.closeContext(); vm.select(t.id) })
+                }
+                is ContextTarget.Line -> DropdownMenuItem(text = { Text("Measure it") }, leadingIcon = { Icon(Lucide.Ruler, null) }, onClick = { vm.closeContext(); vm.select(t.id) })
+            }
+            if (!dxf) DropdownMenuItem(
+                text = { Text(when (t) { is ContextTarget.Item -> "Delete item"; is ContextTarget.Area -> "Delete area"; is ContextTarget.Point -> if (session.slot(t.slotId)?.kind == dev.btcad.measure.SlotKind.POLYGON) "Delete area" else "Delete line"; else -> "Delete line" }, color = MaterialTheme.colorScheme.error) },
+                leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                onClick = { vm.deleteTarget(t); onDeleted(title) },
+            )
+        }
+    }
 }

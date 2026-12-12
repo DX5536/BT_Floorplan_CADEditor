@@ -65,7 +65,7 @@ Combined **laser distance meter + 5 m tape + cross-line laser + dual-axis inclin
 | F-34 | **Compass / north overlay** using the phone's magnetometer, compared with the drawing's north arrow (`NORDEN` layer). Supports the *LaBan* (compass) variant of the plan. | |
 | F-35 | **Openings quick-add**: tap a wall segment → add a door or window with width, offset from corner and height (manual or laser). | ZHouse room-drawing feature |
 | F-36 | **Room mode**: draw a room from scratch with consecutive laser shots (ZHouse-style) and insert it into the DXF on a new layer. | Parity with ZHouse |
-| F-37 | **Tolerance presets** (garden ±2 cm, building ±5 mm, interior ±2 mm) drive the colours of the Δ badges. | |
+| F-37 | **Tolerance presets** (garden ±2 cm, building ±5 mm, interior ±2 mm) drive the colours of the Δ badges. | | Presets: interior ±10 mm, exterior ±50 mm, or a custom value in mm.
 | F-38 | **Device-less demo mode**: simulated readings for testing and onboarding. | Testability |
 | F-39 | **Keyboard-mode meters**: meters that pair as a Bluetooth keyboard (e.g. Leica X3/X4, some Bosch) type the value and Enter. Such input becomes a reading for the active slot, like a BLE reading. | ✅ `KeyboardWedge`. Seen in Floor Plan Creator ([FEATURE_SCAN](FEATURE_SCAN.md)) |
 | F-41 | **Stake-out**: enter a step length; the app shows the next target distance and counts points while the user walks the meter. Seen in ZHouse's two-way meter screen ([ZHOUSE_STUDY](ZHOUSE_STUDY.md) §3). | idea |
@@ -76,9 +76,13 @@ Combined **laser distance meter + 5 m tape + cross-line laser + dual-axis inclin
 | F-45 | **Scale bar and map tools pill**: a round-length scale bar on the plan and the map tools (fit, add item, photo) in one floating pill. Lucide icons (ISC) that animate on press and stay still when system animations are off. | ✅ |
 | F-46 | **Fences and walls**: wooden, metal and wire-mesh fences, gates, walls and garden walls in the item library. Fences have square posts (size typed) at a usual spacing plus per-gap overrides from the start (real plans: posts 6–8 cm, mostly 2,5 m, some 1,63 / 1,89 / 2,44 m). Walls have a thickness. Posts export as squares on `SKIZZE`. | ✅ `postOffsets`. Wall "measured face" (ZHouse) not yet |
 | F-47 | **Surface names and colours**: rename an area, pick its fill (or Auto, a stable colour per area). Items get a colour too. Tap an area's label or inside it to select it. Shape presets: square, parallelogram, trapezoid, triangles, L-shape. Sizes typed in m, cm or mm. | ✅ |
-| F-48 | **Object layers**: every surface and item is its own layer next to the DXF layers; search by name, show/hide with an eye (screen only, exports keep all), drag the grip to change what draws on top (one drag = one undo) (within surfaces, within items), rename. | ✅ |
+| F-48 | **Object layers**: every surface, line and item is its own layer (lines: distances and area sides, named after their area) next to the DXF layers; search by name, show/hide with an eye (screen only, exports keep all), drag the grip to change what draws on top (one drag = one undo) (within surfaces, within items), rename. | ✅ |
 | F-49 | **Grid and snap to grid**: grid off / dots / lines (⋮ menu), spacing follows zoom (0,05 m–1 km, major line every 10). Snap to grid places points on the visible grid when no drawing point is in reach. | ✅ |
 | F-50 | **North from a compass**: select a wall, hold the compass along it (ends numbered 1 → 2 on the plan) and type the reading; with nothing selected the reading is for the top of the plan. North is saved with the project, shown as an arrow, and each selected line shows its bearing. Optional north-up view turns the plan; off = the plan as drawn. | ✅ Declination not handled (compass = magnetic north) |
+| F-51 | **Phone as compass**: in the North dialog, lay the phone flat along the wall (or towards the plan's top) and use its live, smoothed reading; warns when the magnetometer needs calibrating. | ✅ Magnetic north, a few degrees |
+| F-52 | **Site location (optional)**: on request, one GPS fix from the phone is saved with the plan and written into the report's AI prompt (WGS84 "lat, lon" + accuracy), with Copy and Open in maps. Never fetched without the user tapping. | ✅ Single fix, ±GPS accuracy |
+| F-53 | **Text and line size**: view setting for label size and line thickness on the plan (50–200 %); does not change the DXF or exports. | ✅ |
+| F-54 | **Direct editing**: drag a line end or area corner (Select mode) to move it; drawn lengths and areas update, shared corners move together. Press and hold anything for a menu: Edit, Duplicate, Move, Name and colour, Measure it, Delete (with Undo). DXF dimensions stay read-only. | ✅ |
 
 ### Out of scope (for now)
 

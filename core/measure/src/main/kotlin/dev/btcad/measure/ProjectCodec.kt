@@ -41,7 +41,7 @@ public object ProjectCodec {
     public fun encode(p: Project): String = buildString {
         fun line(vararg f: String) { append(f.joinToString("\t")); append('\n') }
         line(MAGIC, VERSION)
-        line("P", esc(p.fileName), esc(p.sourceHash), p.tolerance.name)
+        line("P", esc(p.fileName), esc(p.sourceHash), p.tolerance.name, num(p.tolerance.metres))
         for (s in p.state.slots) line(
             "S", esc(s.id), s.kind.name, s.origin.name, s.axisLock.name, num(s.drawnValue), num(s.drawnArea), num(s.annotatedValue),
             esc(s.label), esc(s.note), esc(s.sourceHandles.joinToString(",")), s.conflictChoice?.name ?: NULL,
@@ -57,6 +57,7 @@ public object ProjectCodec {
             i.color?.toString() ?: NULL, num(i.postSize), num(i.postSpacing), i.gaps.joinToString(",") { num(it) },
         )
         p.state.northDeg?.let { line("N", num(it)) }
+        p.state.site?.let { line("G", num(it.lat), num(it.lon), num(it.accuracyM)) }
         line("A", esc(p.state.activeSlotId))
         line("Q", esc(p.state.queue.joinToString(",")))
         line("END")
@@ -82,11 +83,13 @@ public object ProjectCodec {
         val photos = ArrayList<Photo>()
         val items = ArrayList<SketchItem>()
         var north: Double? = null
+        var site: GeoPoint? = null
         for (l in lines.subList(1, lines.size - 1)) {
             val f = l.split('\t')
             when (f[0]) {
                 "P" -> header = f
                 "N" -> north = f[1].toDouble()
+                "G" -> site = GeoPoint(f[1].toDouble(), f[2].toDouble(), f.getOrNull(3)?.takeIf { it != NULL }?.toDouble())
                 "S" -> slots += MeasurementSlot(
                     id = unesc(f[1])!!, kind = SlotKind.valueOf(f[2]), origin = SlotOrigin.valueOf(f[3]), axisLock = AxisLock.valueOf(f[4]),
                     drawnValue = f[5].toDouble(), drawnArea = optNum(f[6]), annotatedValue = optNum(f[7]),
@@ -117,7 +120,7 @@ public object ProjectCodec {
             }
         }
         val h = header ?: return null
-        return Project(unesc(h[1])!!, unesc(h[2])!!, Tolerance.valueOf(h[3]), SessionState(slots, readings, active, queue, photos, items, north))
+        return Project(unesc(h[1])!!, unesc(h[2])!!, Tolerance.decode(h[3], h.getOrNull(4)), SessionState(slots, readings, active, queue, photos, items, north, site))
     }
 
     private fun num(d: Double?): String = d?.toString() ?: NULL

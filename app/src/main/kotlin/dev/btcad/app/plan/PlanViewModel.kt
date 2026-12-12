@@ -62,7 +62,7 @@ data class PlanUiState(
     val preview: Preview? = null,
     val theme: PlanTheme = PlanTheme.PAPER,
     val decimalComma: Boolean = true,
-    val tolerance: Tolerance = Tolerance.BUILDING,
+    val tolerance: Tolerance = Tolerance.INTERIOR,
     val keypadForSlot: String? = null,
     /** id of the last reading that landed on a slot: drives the hero animation (DESIGN §8). */
     val landed: Pair<String, String>? = null,
@@ -77,10 +77,18 @@ data class PlanUiState(
     /** null = automatic: dots on sketches, off on DXF plans. */
     val grid: GridStyle? = null,
     val snapToGrid: Boolean = false,
+    /** User multipliers for labels and line widths on the plan (view setting, not saved in the project). */
+    val textScale: Float = 1f,
+    val lineScale: Float = 1f,
     /** Turn the view so north points up (F-50); only when the plan has a north. */
     val northUp: Boolean = false,
     /** Item whose editor is open (F-44). */
     val itemOpen: String? = null,
+    /** Long-press menu (F-54) and where to show it (screen px). */
+    val context: ContextTarget? = null,
+    val contextAt: Pair<Float, Float>? = null,
+    /** "Move…" picked from the menu: the next tap puts it there. */
+    val moving: ContextTarget? = null,
     val showLibrary: Boolean = false,
 )
 
@@ -133,7 +141,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun saveView() = _ui.value.let { u ->
         viewPrefs.edit().putString("theme", u.theme.name).putString("grid", u.grid?.name).putBoolean("snapToGrid", u.snapToGrid)
-            .putBoolean("northUp", u.northUp).apply()
+            .putBoolean("northUp", u.northUp).putFloat("textScale", u.textScale).putFloat("lineScale", u.lineScale).apply()
     }
 
     init {
@@ -143,6 +151,8 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
                 grid = viewPrefs.getString("grid", null)?.let { n -> GridStyle.entries.firstOrNull { it.name == n } },
                 snapToGrid = viewPrefs.getBoolean("snapToGrid", false),
                 northUp = viewPrefs.getBoolean("northUp", false),
+                textScale = viewPrefs.getFloat("textScale", 1f),
+                lineScale = viewPrefs.getFloat("lineScale", 1f),
             )
         }
         viewModelScope.launch {
@@ -309,15 +319,28 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         setNorthUp(northUp)
     }
 
+    fun setSite(p: dev.btcad.measure.GeoPoint?) = session.setSite(p)
+
     fun clearNorth() { session.setNorth(null); setNorthUp(false) }
 
     fun setNorthUp(on: Boolean) { _ui.update { it.copy(northUp = on) }; saveView() }
 
     fun cycleGrid() { _ui.update { it.copy(grid = GridStyle.entries[(it.effectiveGrid.ordinal + 1) % GridStyle.entries.size]) }; saveView() }
+    fun setDrawingScale(text: Float, line: Float) { _ui.update { it.copy(textScale = text, lineScale = line) }; saveView() }
+
     fun toggleSnapToGrid() { _ui.update { it.copy(snapToGrid = !it.snapToGrid) }; saveView() }
 
     fun onTap(world: Vec2, radius: Double) {
         val st = _ui.value
+        st.moving?.let { m ->
+            when (m) {
+                is ContextTarget.Item -> session.moveItem(m.id, onGrid(world, radius), newUndoStep = true)
+                is ContextTarget.Point -> session.movePoint(m.at, onGrid(world, radius))
+                else -> Unit
+            }
+            _ui.update { it.copy(moving = null) }
+            return
+        }
         when (st.mode) {
             Mode.SELECT -> {
                 photoPinNear(world, radius)?.let { openPhoto(it); return }
@@ -347,13 +370,61 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     /** Item being dragged in SELECT mode, and where the finger grabbed it relative to its centre. */
     private var dragItem: Pair<String, Vec2>? = null
     private var dragMoved = false
+    private var dragPoint: Vec2? = null
+
+    /** Nearest end of a line or corner of an area that may be moved (not DXF dimensions or item sizes). */
+    private fun pointAt(world: Vec2, radius: Double): Vec2? {
+        val st = session.state.value
+        val itemSlots = st.items.flatMap { listOfNotNull(it.widthSlot, it.depthSlot) }.toSet()
+        return st.slots.asSequence()
+            .filter { it.origin != dev.btcad.measure.SlotOrigin.DXF_DIMENSION && it.id !in itemSlots }
+            .flatMap { it.points.asSequence() }
+            .filter { it.distanceTo(world) <= radius }
+            .minByOrNull { it.distanceTo(world) }
+    }
+
+    /** Press and hold (F-54): what is under the finger gets a small menu. */
+    fun onLongPress(world: Vec2, radius: Double, x: Float, y: Float) {
+        if (_ui.value.mode != Mode.SELECT) return
+        val st = session.state.value
+        val target = pointAt(world, radius)?.let { p ->
+            // an area corner belongs to the area (its side lines go with it)
+            val touching = st.slots.filter { s -> s.points.any { it.distanceTo(p) < 1e-6 } }
+            val owner = touching.firstOrNull { it.kind == SlotKind.POLYGON } ?: touching.first()
+            ContextTarget.Point(p, owner.id)
+        } ?: itemAt(world)?.let { ContextTarget.Item(it) }
+            ?: areaLabelAt(world, radius)?.let { ContextTarget.Area(it) }
+            ?: nearestSlot(world, radius)?.let { id -> if (st.slot(id)?.kind == SlotKind.POLYGON) ContextTarget.Area(id) else ContextTarget.Line(id) }
+            ?: areaAt(world)?.let { ContextTarget.Area(it) }
+            ?: return
+        _ui.update { it.copy(context = target, contextAt = x to y) }
+    }
+
+    fun closeContext() = _ui.update { it.copy(context = null, contextAt = null) }
+    fun startMove(t: ContextTarget) = _ui.update { it.copy(moving = t, context = null, contextAt = null) }
+    fun cancelMove() = _ui.update { it.copy(moving = null) }
+
+    /** Deletes what the menu was opened on; Undo brings it back. */
+    fun deleteTarget(t: ContextTarget) {
+        when (t) {
+            is ContextTarget.Item -> session.removeItem(t.id)
+            is ContextTarget.Area -> session.removeArea(t.id)
+            is ContextTarget.Line -> session.removeSlot(t.id)
+            is ContextTarget.Point ->
+                if (session.state.value.slot(t.slotId)?.kind == SlotKind.POLYGON) session.removeArea(t.slotId) else session.removeSlot(t.slotId)
+        }
+        closeContext()
+    }
 
     /**
      * One-finger drag. TWO_POINT: rubber band with snapping and axis locks (F-06). SELECT on an item: moves it.
      * Returns false when the canvas should pan instead.
      */
     fun onDragStart(world: Vec2, radius: Double): Boolean {
+        _ui.update { it.copy(context = null, contextAt = null) }
         if (_ui.value.mode == Mode.SELECT) {
+            // a line end or area corner moves the point (F-54); it wins over an item underneath
+            pointAt(world, radius)?.let { p -> dragPoint = p; dragMoved = false; return true }
             val id = itemAt(world) ?: return false
             val c = session.state.value.items.first { it.id == id }.center
             dragItem = id to (c - world)
@@ -368,6 +439,13 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onDragMove(world: Vec2, radius: Double) {
+        dragPoint?.let { from ->
+            val to = onGrid(world, radius)
+            session.movePoint(from, to, newUndoStep = !dragMoved)
+            dragPoint = to
+            dragMoved = true
+            return
+        }
         dragItem?.let { (id, grab) ->
             session.moveItem(id, onGrid(world + grab, radius), newUndoStep = !dragMoved)
             dragMoved = true
@@ -381,11 +459,13 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     /** Second finger landed or the gesture was cancelled: drop the half-drawn line. */
     fun onDragCancel() {
         dragItem = null
+        dragPoint = null
         _ui.update { it.copy(picked = if (it.mode == Mode.TWO_POINT) emptyList() else it.picked, preview = null) }
     }
 
     fun onDragEnd() {
         if (dragItem != null) { dragItem = null; return }
+        if (dragPoint != null) { dragPoint = null; return }
         val p = _ui.value.preview ?: return
         if (p.length > 0.01) createDistance(p) else _ui.update { it.copy(preview = null) }
     }
@@ -677,3 +757,11 @@ const val SNAP_RADIUS_DP = 24.0
 /** Grid spacing in metres: the finest round step at least [minGapMetres] apart. Major lines are 10 × this. */
 fun gridMinor(minGapMetres: Double): Double =
     listOf(0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 500.0, 1000.0).firstOrNull { it >= minGapMetres } ?: 5000.0
+
+/** What a long press landed on (F-54). */
+sealed interface ContextTarget {
+    data class Item(val id: String) : ContextTarget
+    data class Point(val at: Vec2, val slotId: String) : ContextTarget
+    data class Line(val id: String) : ContextTarget
+    data class Area(val id: String) : ContextTarget
+}

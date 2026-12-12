@@ -15,9 +15,22 @@ public enum class SlotStatus { UNMEASURED, OK, WARN, CONFLICT, MEASURED }
 public enum class ConflictChoice { LATEST, FIRST, AVERAGE }
 public enum class AutoConnectMode { CHAIN, LOOP, ALL_PAIRS, SPANNING_TREE }
 
-/** Tolerance presets (F-37). WARN up to 3× tolerance, CONFLICT beyond. */
-public enum class Tolerance(public val metres: Double) {
-    INTERIOR(0.002), BUILDING(0.005), GARDEN(0.02);
+/** Measurement tolerance (F-37): two presets or a value the user types. WARN up to 3× tolerance, CONFLICT beyond. */
+public data class Tolerance(val name: String, val metres: Double) {
+    public companion object {
+        public val INTERIOR: Tolerance = Tolerance("interior", 0.010)
+        public val EXTERIOR: Tolerance = Tolerance("exterior", 0.050)
+        public val PRESETS: List<Tolerance> = listOf(INTERIOR, EXTERIOR)
+        public fun custom(metres: Double): Tolerance = Tolerance("custom", metres)
+
+        // projects saved before the presets changed keep the value they were checked against
+        private val legacy = mapOf("INTERIOR" to 0.002, "BUILDING" to 0.005, "GARDEN" to 0.02)
+
+        /** Reads the codec form: name + metres, or an old enum name. */
+        public fun decode(name: String, metres: String?): Tolerance =
+            metres?.toDoubleOrNull()?.let { m -> PRESETS.firstOrNull { it.name == name && it.metres == m } ?: Tolerance(name, m) }
+                ?: legacy[name]?.let(::custom) ?: INTERIOR
+    }
 }
 
 public data class Reading(
@@ -72,6 +85,12 @@ public data class MeasurementSlot(
     val diagonalsNeeded: Int get() = if (kind == SlotKind.POLYGON) Polygon.diagonalsNeeded(points.size) else 0
 }
 
+/** WGS84 position from the phone, [accuracyM] = its reported radius (68 %). */
+public data class GeoPoint(val lat: Double, val lon: Double, val accuracyM: Double? = null) {
+    /** "52.520008, 13.404954": the form map apps and AI agents accept. */
+    public val text: String get() = "%.6f, %.6f".format(java.util.Locale.ROOT, lat, lon)
+}
+
 public data class SessionState(
     val slots: List<MeasurementSlot> = emptyList(),
     val readings: List<Reading> = emptyList(),
@@ -81,6 +100,8 @@ public data class SessionState(
     val items: List<SketchItem> = emptyList(),
     /** Where north points on the plan: degrees counter-clockwise from the plan's +x axis; null = not set (F-50). */
     val northDeg: Double? = null,
+    /** Where the site is, from the phone's location; only when the user asked for it (F-52). */
+    val site: GeoPoint? = null,
 ) {
     val inbox: List<Reading> get() = readings.filter { it.slotId == null }
     public fun slot(id: String): MeasurementSlot? = slots.firstOrNull { it.id == id }

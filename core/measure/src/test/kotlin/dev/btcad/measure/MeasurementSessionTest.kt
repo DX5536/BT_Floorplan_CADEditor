@@ -22,7 +22,7 @@ class MeasurementSessionTest {
     private val o = Vec2(547900.0, 5809800.0)
     private fun p(x: Double, y: Double) = o + Vec2(x, y)
     private var clock = 1_000L
-    private fun session() = MeasurementSession(tolerance = Tolerance.BUILDING, now = { clock++ })
+    private fun session() = MeasurementSession(tolerance = Tolerance.custom(0.005), now = { clock++ })
 
     private fun laser(m: Double) = DeviceReading(DeviceValueKind.LENGTH, m, ReadingSource.LASER, rawHex = "31 2E 30")
 
@@ -179,7 +179,7 @@ class MeasurementSessionTest {
         val a = s.addDistance(p(0.0, 0.0), p(10.0, 0.0), AxisLock.FREE)
         s.onDeviceReading(laser(10.008))
         assertEquals(SlotStatus.WARN, s.state.value.slot(a.id)!!.status)
-        s.setTolerance(Tolerance.GARDEN)
+        s.setTolerance(Tolerance.EXTERIOR)
         assertEquals(SlotStatus.OK, s.state.value.slot(a.id)!!.status)
         s.undo() // undoes the reading, not the tolerance change
         assertEquals(SlotStatus.UNMEASURED, s.state.value.slot(a.id)!!.status)

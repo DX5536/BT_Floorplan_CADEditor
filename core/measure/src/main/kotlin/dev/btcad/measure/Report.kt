@@ -6,6 +6,17 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
 /** What a surveyor calls a slot; internal ids never reach the user. */
+/**
+ * Name shown to the user. Area sides and diagonals are labelled "<area id> side 1" (the id links them to the area);
+ * shown with the area's name instead: "Lawn side 1", or "Area 2 side 1" when unnamed.
+ */
+public fun SessionState.nameOf(s: MeasurementSlot): String {
+    val lbl = s.label ?: return s.displayName()
+    val areas = slots.filter { it.kind == SlotKind.POLYGON }
+    val owner = areas.firstOrNull { lbl.startsWith(it.id + " ") } ?: return s.displayName()
+    return (owner.label ?: "Area ${areas.indexOf(owner) + 1}") + lbl.removePrefix(owner.id)
+}
+
 public fun MeasurementSlot.displayName(): String = when {
     origin == SlotOrigin.DXF_DIMENSION -> "Dimension" + (note?.let { " · $it" } ?: "")
     label != null -> label.replaceFirstChar { it.uppercase() }
@@ -85,7 +96,7 @@ public data class Report(
             fun row(no: Int, s: MeasurementSlot): Row {
                 val rs = st.readingsOf(s.id)
                 return Row(
-                    no = no, name = s.displayName(),
+                    no = no, name = st.nameOf(s),
                     drawn = if (s.drawnValue.isNaN()) "" else m(s.drawnValue),
                     written = m(s.annotatedValue), measured = m(s.effectiveValue),
                     delta = s.delta?.let { Format.delta(it, decimalComma) } ?: "",
@@ -111,7 +122,7 @@ public data class Report(
                     "${if (mm > 0) "+" else if (mm < 0) "−" else ""}${abs(mm)} mm on the diagonal · corner 2 ${deg.replace('-', '−')}"
                 } ?: ""
                 AreaRow(
-                    no = numberOf.getValue(a.id), name = a.displayName(),
+                    no = numberOf.getValue(a.id), name = st.nameOf(a),
                     drawnArea = Format.area(a.drawnArea ?: 0.0, decimalComma),
                     measuredArea = c.measuredArea?.let { Format.area(it, decimalComma) } ?: "",
                     progress = "${total - c.missing} of $total", squareness = square, fits = !c.doesNotFit,
@@ -139,7 +150,7 @@ public data class Report(
                 title = "Measurement report · ${fileName.substringBeforeLast('.')}",
                 fileName = fileName,
                 createdAt = time.format(Instant.ofEpochMilli(createdAt)),
-                tolerance = "${tolerance.name.lowercase().replaceFirstChar { it.uppercase() }} ±${Math.round(tolerance.metres * 1000)} mm",
+                tolerance = "${tolerance.name.lowercase().replaceFirstChar { it.uppercase() }} ±${java.math.BigDecimal(tolerance.metres * 1000).setScale(1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()} mm",
                 meter = meter,
                 summary = summary,
                 distances = distanceRows,
@@ -148,7 +159,7 @@ public data class Report(
                 inbox = st.inbox.map { "${Format.metres(it.value, decimalComma)} · ${it.source.name.lowercase()}" },
                 numberOf = numberOf,
                 photos = photos,
-                aiPrompt = aiPrompt(fileName, tolerance, decimalComma, distanceRows, areas, manualRows, photos, itemLines(st, decimalComma)),
+                aiPrompt = aiPrompt(fileName, tolerance, decimalComma, distanceRows, areas, manualRows, photos, itemLines(st, decimalComma), st.site, st.northDeg),
             )
         }
 
@@ -164,16 +175,20 @@ public data class Report(
         private fun aiPrompt(
             fileName: String, tolerance: Tolerance, decimalComma: Boolean,
             distances: List<Row>, areas: List<AreaRow>, manual: List<Row>, photos: List<PhotoRow>, items: List<String> = emptyList(),
+            site: GeoPoint? = null, northDeg: Double? = null,
         ): String = buildString {
             fun n(s: String) = s.removeSuffix(" m").removeSuffix(" m²")
             val sep = if (decimalComma) "decimal comma (4,012 = four point zero one two)" else "decimal point"
             appendLine("You are helping me refine a CAD floor plan or site plan. Attached: this measurement report and the original drawing $fileName.")
+            // F-52 / F-50: lets the agent look the place up and compare with maps or cadastre data
+            site?.let { appendLine("Site location (phone GPS, WGS84): ${it.text}" + (it.accuracyM?.let { a -> ", accuracy about ±${Math.round(a)} m" } ?: "") + ". Use it to look the place up on a map or in cadastre data and compare.") }
+            northDeg?.let { appendLine("North on the plan points %.1f° counter-clockwise from the plan's +x axis (magnetic compass, no declination).".format(java.util.Locale.ROOT, it)) }
             appendLine()
             appendLine("What to do:")
             appendLine("1. Make a NEW DXF. Treat $fileName as read-only: never change or overwrite it.")
             appendLine("2. Where a length was measured, use the measured value instead of the drawn one. Keep the angles and topology of the drawing unless the measurements cannot fit otherwise.")
             appendLine("3. Put every change on new layers (for example MESS_KORREKTUR for moved geometry and MESS_NOTIZ for notes), so the original layers stay comparable.")
-            appendLine("4. Rows marked CONFLICT differ by more than the tolerance (${tolerance.name.lowercase()}, ±${Math.round(tolerance.metres * 1000)} mm): list them and ask me before guessing. Rows marked WARN are close; adjust them but say so.")
+            appendLine("4. Rows marked CONFLICT differ by more than the tolerance (${tolerance.name.lowercase()}, ±${java.math.BigDecimal(tolerance.metres * 1000).setScale(1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()} mm): list them and ask me before guessing. Rows marked WARN are close; adjust them but say so.")
             appendLine("5. Unmeasured rows keep their drawn value.")
             appendLine("6. Photos show spots that were hard to describe in numbers. Red lines, arrows and text on them are my markup. Use the note and the linked row number to place each one on the plan, and describe what you changed because of it.")
             if (items.isNotEmpty()) appendLine("6b. Items are my rough site sketch (trees, sheds, beds …). Draw each as an outline on layer SKIZZE at its centre, size and rotation. A measured size is exact; a sketched size is my estimate on site.")

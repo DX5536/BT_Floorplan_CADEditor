@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -76,58 +79,80 @@ fun DeviceScreen(onBack: () -> Unit) {
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
         )
     }) { p ->
-        Column(Modifier.fillMaxSize().padding(p).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                when (val s = state) {
-                    is ConnectionState.Ready -> "Connected: ${s.name} · profile ${s.profile}" + (s.batteryPercent?.let { " · $it%" } ?: "")
-                    is ConnectionState.Connecting -> "Connecting to ${s.address}…"
-                    ConnectionState.Scanning -> "Scanning…"
-                    is ConnectionState.Error -> "Error: ${s.message}"
-                    ConnectionState.Disconnected -> "Not connected"
-                },
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Demo meter (no hardware)", Modifier.weight(1f))
-                Switch(checked = demo, onCheckedChange = { c.setDemo(it) })
+        var devTools by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+        val connected = state is ConnectionState.Ready || state is ConnectionState.Connecting
+        Column(Modifier.fillMaxSize().padding(p).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // status first: what is connected and what to do next
+            val (headline, hint) = when (val s = state) {
+                is ConnectionState.Ready -> "Connected to ${s.name}" to ("Profile ${s.profile}" + (s.batteryPercent?.let { " · battery $it%" } ?: "") + ". Press measure on the meter or Shoot in the app.")
+                is ConnectionState.Connecting -> "Connecting…" to "Keep the meter on and close to the phone."
+                ConnectionState.Scanning -> "Looking for meters…" to "Turn the meter on. Meters nearby appear below; tap one to connect."
+                is ConnectionState.Error -> "Could not connect" to "${s.message}. Turn the meter off and on, then scan again."
+                ConnectionState.Disconnected -> (if (demo) "Demo meter on" else "No meter connected") to
+                    (if (demo) "Shoot gives the selected line's drawn length ± 6 mm, so you can try the app without hardware." else "Turn the meter on, then tap Scan.")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Icon(if (state is ConnectionState.Ready) dev.btcad.app.ui.Lucide.BluetoothConnected else dev.btcad.app.ui.Lucide.Bluetooth, null, Modifier.size(28.dp),
+                    tint = if (state is ConnectionState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.size(12.dp))
+                Column {
+                    Text(headline, style = MaterialTheme.typography.titleLarge)
+                    Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (!demo) {
+                if (!ble.isBluetoothOn) Text("Bluetooth is off. Turn it on in the quick settings, then scan.", color = MaterialTheme.colorScheme.error)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { request.launch(perms) }, modifier = Modifier.heightIn(min = 56.dp)) { Text("Scan") }
-                    OutlinedButton(onClick = { scope.launch { ble.disconnect() } }, modifier = Modifier.heightIn(min = 56.dp)) { Text("Disconnect") }
+                    Button(
+                        onClick = { request.launch(perms) }, enabled = state != ConnectionState.Scanning,
+                        modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                    ) { Text(if (state == ConnectionState.Scanning) "Scanning…" else if (connected) "Scan for another meter" else "Scan") }
+                    if (connected) OutlinedButton(onClick = { scope.launch { ble.disconnect() } }, modifier = Modifier.heightIn(min = 56.dp)) { Text("Disconnect") }
                 }
-                if (!ble.isBluetoothOn) Text("Bluetooth is off", color = MaterialTheme.colorScheme.error)
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
+                if (results.isNotEmpty()) Text("Meters nearby", style = MaterialTheme.typography.titleSmall)
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
                     items(results, key = { it.address }) { d ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { scope.launch { ble.connect(d.address) } }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(d.name ?: "(no name)", style = MaterialTheme.typography.bodyLarge)
-                                Text(d.address + (d.knownProfile?.let { " · ${it.name}" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                                Text(d.name ?: "Unnamed device", style = MaterialTheme.typography.bodyLarge)
+                                Text(d.knownProfile?.let { "Known meter · ${it.name}" } ?: d.address, style = MaterialTheme.typography.bodySmall)
                             }
-                            Text("${d.rssi} dBm", style = MaterialTheme.typography.labelMedium)
+                            Text("Signal ${d.rssi} dBm", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
-                HorizontalDivider()
-                Text("Learn device: raw notifications", style = MaterialTheme.typography.titleSmall)
-                Text("Press measure on the meter and note what the display shows next to each frame. Copy these into BLE_PROTOCOL.md §4.", style = MaterialTheme.typography.bodySmall)
-                // wraps instead of squeezing the last button into a vertical strip on narrow phones
-                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // AA-framed commands found in ZHouse; meaning unconfirmed (BLE_PROTOCOL.md §2.2)
-                    OutlinedButton(onClick = { scope.launch { ble.send(AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, 0x00))) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Send AA…CC") }
-                    OutlinedButton(onClick = { scope.launch { ble.send(AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, 0x01))) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Send AA…CD") }
-                    OutlinedButton(onClick = { scope.launch { ble.send("g".toByteArray()) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Send g") }
+            }
+            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { c.setDemo(!demo) }) {
+                Column(Modifier.weight(1f)) {
+                    Text("Demo meter", style = MaterialTheme.typography.bodyLarge)
+                    Text("Try the app without a laser meter", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                    items(raw) { line -> Text(line, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                Switch(checked = demo, onCheckedChange = { c.setDemo(it) })
+            }
+            if (!demo) {
+                // protocol work for unknown meters: folded away so it does not look like a step everyone must do
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { devTools = !devTools }) {
+                    Text("Developer tools: raw Bluetooth frames", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Icon(if (devTools) dev.btcad.app.ui.Lucide.ChevronUp else androidx.compose.material.icons.Icons.Default.KeyboardArrowDown, if (devTools) "Hide" else "Show")
                 }
-            } else {
-                Text("The demo meter answers “Shoot” with the selected slot's drawn length ± 6 mm.", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.weight(1f))
+                if (devTools) {
+                    Text("For a meter the app does not know yet. Press measure on the meter and note what its display shows next to each frame.", style = MaterialTheme.typography.bodySmall)
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // AA-framed commands found in ZHouse; meaning unconfirmed (BLE_PROTOCOL.md §2.2)
+                        OutlinedButton(onClick = { scope.launch { ble.send(AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, 0x00))) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Send AA…CC") }
+                        OutlinedButton(onClick = { scope.launch { ble.send(AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, 0x01))) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Send AA…CD") }
+                        OutlinedButton(onClick = { scope.launch { ble.send("g".toByteArray()) } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Send g") }
+                    }
+                    if (raw.isEmpty()) Text("No frames yet.", style = MaterialTheme.typography.bodySmall)
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                        items(raw) { line -> Text(line, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
             }
         }
     }

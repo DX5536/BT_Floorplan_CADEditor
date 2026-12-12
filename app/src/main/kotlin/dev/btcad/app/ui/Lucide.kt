@@ -105,6 +105,9 @@ object Lucide {
     val ChevronUp: ImageVector by lazy { lucide("chevron-up", "m18 15-6-6-6 6") }
     val GripVertical: ImageVector by lazy { lucide("grip-vertical", "M8 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M8 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M8 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M14 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M14 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M14 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0") }
     val Compass: ImageVector by lazy { lucide("compass", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0", "m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z") }
+    val SunMedium: ImageVector by lazy { lucide("sun-medium", "M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0", "M12 3v1", "M12 20v1", "M3 12h1", "M20 12h1", "m18.364 5.636-.707.707", "m6.343 17.657-.707.707", "m5.636 5.636.707.707", "m17.657 17.657.707.707") }
+    val Contrast: ImageVector by lazy { lucide("contrast", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0", "M12 18a6 6 0 0 0 0-12z") }
+    val Smartphone: ImageVector by lazy { lucide("smartphone", "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-16a2 2 0 0 1 2 -2Z", "M12 18h.01") }
 }
 
 private fun lucide(name: String, vararg paths: String): ImageVector =

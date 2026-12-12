@@ -82,7 +82,7 @@ class SketchTest {
         s.styleItem(f.id, 0xFF336699, 0.07, 2.4, listOf(1.5, 2.0))
         val area = s.addPolygon(listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 3.0)))
         s.styleSlot(area.id, "Lawn north", 0xFF00AA00)
-        val back = ProjectCodec.decode(ProjectCodec.encode(Project("a.dxf", "h", Tolerance.entries.first(), s.state.value)))!!.state
+        val back = ProjectCodec.decode(ProjectCodec.encode(Project("a.dxf", "h", Tolerance.INTERIOR, s.state.value)))!!.state
         val i = back.items.single { it.id == f.id }
         assertEquals(0xFF336699, i.color); assertEquals(0.07, i.postSize); assertEquals(2.4, i.postSpacing); assertEquals(listOf(1.5, 2.0), i.gaps)
         assertEquals("Lawn north", back.slot(area.id)!!.label); assertEquals(0xFF00AA00, back.slot(area.id)!!.color)
@@ -130,7 +130,7 @@ class SketchTest {
         val item = s.addItem(OutdoorAssets.byId("trampoline")!!, Vec2(1.5, -2.0))
         s.updateItem(item.id, "Kids' trampoline", 3.66, 3.66, 12.5)
         laser(3.7)
-        val p = Project("Sketch.dxf", "h", Tolerance.GARDEN, s.state.value)
+        val p = Project("Sketch.dxf", "h", Tolerance.EXTERIOR, s.state.value)
         val back = ProjectCodec.decode(ProjectCodec.encode(p))!!
         assertEquals(p.state.items, back.state.items)
         val restored = MeasurementSession()
@@ -170,7 +170,54 @@ class SketchTest {
         assertEquals(227.0, bearingOf(n, Vec2(5.0, 0.0), o), 1e-9)
         // saved with the project
         val st = SessionState(northDeg = n)
-        val back = ProjectCodec.decode(ProjectCodec.encode(Project("a.dxf", "h", Tolerance.BUILDING, st)))
+        val back = ProjectCodec.decode(ProjectCodec.encode(Project("a.dxf", "h", Tolerance.custom(0.005), st)))
         assertEquals(n, back!!.state.northDeg!!, 1e-9)
+    }
+
+    @Test fun `compass smoothing takes the short way round north (F-51)`() {
+        assertEquals(0.0, blendBearing(359.0, 1.0, 0.5), 1e-9)
+        assertEquals(355.0, blendBearing(5.0, 345.0, 0.5), 1e-9)
+        assertEquals(100.0, blendBearing(90.0, 110.0, 0.5), 1e-9)
+    }
+
+    @Test fun `site location is saved and handed to the AI prompt (F-52)`() {
+        val s = MeasurementSession()
+        s.setSite(GeoPoint(52.5200081, 13.4049539, 4.6))
+        val back = ProjectCodec.decode(ProjectCodec.encode(Project("a.dxf", "h", Tolerance.custom(0.005), s.state.value)))!!
+        assertEquals(52.5200081, back.state.site!!.lat, 1e-9)
+        assertEquals(4.6, back.state.site!!.accuracyM!!, 1e-9)
+        val prompt = Report.build(s.state.value, "a.dxf", Tolerance.custom(0.005), null, decimalComma = true, zone = java.time.ZoneOffset.UTC).aiPrompt
+        assertTrue("52.520008, 13.404954" in prompt, prompt)
+        assertTrue("±5 m" in prompt, prompt)
+    }
+
+    @Test fun `tolerance presets, custom value and old projects (F-37)`() {
+        assertEquals(0.010, Tolerance.INTERIOR.metres, 1e-12)
+        assertEquals(0.050, Tolerance.EXTERIOR.metres, 1e-12)
+        val p = Project("a.dxf", "h", Tolerance.custom(0.0075), MeasurementSession().state.value)
+        assertEquals(Tolerance.custom(0.0075), ProjectCodec.decode(ProjectCodec.encode(p))!!.tolerance)
+        assertEquals(Tolerance.EXTERIOR, Tolerance.decode("exterior", "0.05"))
+        // saved before the change: keeps its old 5 mm, now as a custom value
+        assertEquals(Tolerance.custom(0.005), Tolerance.decode("BUILDING", null))
+    }
+
+    @Test fun `area sides are named after their area, not its id`() {
+        val s = MeasurementSession()
+        val a = s.addPolygon(listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 3.0), Vec2(0.0, 3.0)), label = "Lawn", withSides = true)
+        val side = s.state.value.slots.first { it.label == "${a.id} side 1" }
+        assertEquals("Lawn side 1", s.state.value.nameOf(side))
+    }
+
+    @Test fun `moving a corner moves the area and its sides and updates the drawn values (F-54)`() {
+        val s = MeasurementSession()
+        val a = s.addPolygon(listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 3.0), Vec2(0.0, 3.0)), label = "Lawn", withSides = true)
+        assertEquals(4, s.movePoint(Vec2(4.0, 3.0), Vec2(4.0, 5.0))) // the area, sides 2 and 3, diagonal 1–3
+        val st = s.state.value
+        assertEquals(16.0, st.slot(a.id)!!.drawnArea!!, 1e-9) // trapezoid (3 + 5) / 2 × 4
+        assertEquals(5.0, st.slots.first { it.label == "${a.id} side 2" }.drawnValue, 1e-9)
+        s.undo()
+        assertEquals(12.0, s.state.value.slot(a.id)!!.drawnArea!!, 1e-9)
+        s.removeArea(a.id)
+        assertTrue(s.state.value.slots.isEmpty())
     }
 }

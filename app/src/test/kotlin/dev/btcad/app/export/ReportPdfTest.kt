@@ -29,7 +29,7 @@ class ReportPdfTest {
         s.addManualReading(slots[0].id, "10,590", LengthUnit.M)
         s.addManualReading(slots[1].id, "8,26", LengthUnit.M)
         val st = s.state.value
-        val report = Report.build(st, "exploded_dims_utm.dxf", Tolerance.BUILDING, "ZHENBING A-100", decimalComma = true)
+        val report = Report.build(st, "exploded_dims_utm.dxf", Tolerance.custom(0.005), "ZHENBING A-100", decimalComma = true)
         val out = File("build/simulation").apply { mkdirs() }
 
         val pages = renderReportPages(report, st, RenderModel.build(doc), out, "report_page")

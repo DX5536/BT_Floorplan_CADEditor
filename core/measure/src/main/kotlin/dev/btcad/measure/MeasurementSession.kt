@@ -17,7 +17,7 @@ import kotlin.math.abs
  * Persistence (N-06) subscribes to [state] / is called by the app before UI work.
  */
 public class MeasurementSession(
-    tolerance: Tolerance = Tolerance.BUILDING,
+    tolerance: Tolerance = Tolerance.INTERIOR,
     private val now: () -> Long = System::currentTimeMillis,
     initial: SessionState = SessionState(),
 ) {
@@ -146,6 +146,40 @@ public class MeasurementSession(
         )
     }
 
+    /**
+     * Moves every editable point at [from] to [to] and updates the drawn lengths and areas (F-54). Shared corners move
+     * together (an area and its side lines). DXF dimensions and item size lines are left alone: the drawing is read-only.
+     * Returns how many slots changed.
+     */
+    public fun movePoint(from: Vec2, to: Vec2, newUndoStep: Boolean = true): Int {
+        val st0 = _state.value
+        val itemSlots = st0.items.flatMap { listOfNotNull(it.widthSlot, it.depthSlot) }.toSet()
+        fun editable(s: MeasurementSlot) = s.origin != SlotOrigin.DXF_DIMENSION && s.id !in itemSlots && s.points.any { it.distanceTo(from) < 1e-6 }
+        val n = st0.slots.count(::editable)
+        if (n == 0) return 0
+        update(record = newUndoStep) { st ->
+            st.copy(slots = st.slots.map { s ->
+                if (!editable(s)) return@map s
+                val pts = s.points.map { if (it.distanceTo(from) < 1e-6) to else it }
+                if (s.kind == SlotKind.POLYGON) s.copy(points = pts, drawnValue = Polygon.perimeter(pts), drawnArea = Polygon.area(pts))
+                else s.copy(points = pts, drawnValue = pts[0].distanceTo(pts[1]))
+            })
+        }
+        return n
+    }
+
+    /** Deletes an area together with the side and diagonal lines made for it ("<id> side 1"), as one undo step. */
+    public fun removeArea(id: String): Unit = update { st ->
+        val gone = st.slots.filter { it.id == id || it.label?.startsWith("$id ") == true }.map { it.id }.toSet()
+        st.copy(
+            slots = st.slots.filterNot { it.id in gone },
+            readings = st.readings.map { if (it.slotId in gone) it.copy(slotId = null) else it }, // back to the inbox, never lost
+            activeSlotId = st.activeSlotId.takeUnless { it in gone },
+            queue = st.queue - gone,
+            photos = st.photos.map { if (it.slotId in gone) it.copy(slotId = null) else it },
+        )
+    }
+
     /** Auto-connect (F-11): computed distances between selected points. */
     public fun autoConnect(points: List<Vec2>, mode: AutoConnectMode): List<MeasurementSlot> {
         val pairs: List<Pair<Int, Int>> = when (mode) {
@@ -215,6 +249,9 @@ public class MeasurementSession(
     /** Renames a slot (areas especially) and sets its fill colour; null colour = automatic. */
     /** Sets or clears the plan's north (F-50). */
     public fun setNorth(deg: Double?): Unit = update { it.copy(northDeg = deg) }
+
+    /** Sets or clears the site's GPS position (F-52). */
+    public fun setSite(p: GeoPoint?): Unit = update { it.copy(site = p) }
 
     public fun styleSlot(id: String, label: String?, color: Long?): Unit = update { st ->
         st.copy(slots = st.slots.map { if (it.id == id) it.copy(label = label?.ifBlank { null }, color = color) else it })

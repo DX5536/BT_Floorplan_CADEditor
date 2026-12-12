@@ -166,7 +166,7 @@ class SimulationTest {
         rule.runOnUiThread { vm.setTheme(PlanTheme.SUN) }
         shot("11_sun_theme")
 
-        rule.onNodeWithContentDescription("Device").performClick()
+        rule.onNodeWithContentDescription("Laser meter", substring = true).performClick() // the meter chip is the only way in now
         shot("12_device_screen")
     }
 }

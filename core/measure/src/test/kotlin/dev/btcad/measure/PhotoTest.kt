@@ -45,11 +45,11 @@ class PhotoTest {
         val (s, d) = session()
         s.addPhoto(slotId = d.id)
         s.updatePhoto(s.state.value.photos.single().id, note = "Tab\there, line\nbreak", slotId = d.id, marked = true)
-        val saved = Project("a.dxf", "h", Tolerance.BUILDING, s.state.value)
+        val saved = Project("a.dxf", "h", Tolerance.custom(0.005), s.state.value)
         val back = ProjectCodec.decode(ProjectCodec.encode(saved))!!
         assertEquals(saved.state.photos, back.state.photos)
         val again = MeasurementSession()
-        again.restore(back.state, Tolerance.BUILDING)
+        again.restore(back.state, Tolerance.custom(0.005))
         val next = again.addPhoto()
         assertTrue(next.id !in back.state.photos.map { it.id } && next.id !in back.state.slots.map { it.id })
     }
@@ -66,7 +66,7 @@ class PhotoTest {
         val p = s.addPhoto(slotId = d.id)
         s.updatePhoto(p.id, note = "Pipe box", slotId = d.id, marked = true)
         s.addPhoto()
-        val r = Report.build(s.state.value, "Haus.dxf", Tolerance.BUILDING, null, decimalComma = true, zone = java.time.ZoneOffset.UTC)
+        val r = Report.build(s.state.value, "Haus.dxf", Tolerance.custom(0.005), null, decimalComma = true, zone = java.time.ZoneOffset.UTC)
         assertEquals(2, r.photos.size)
         assertEquals(1, r.photos[0].no)
         assertEquals("Pipe box", r.photos[0].note)

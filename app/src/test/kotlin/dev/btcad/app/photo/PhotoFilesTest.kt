@@ -16,7 +16,8 @@ import kotlin.math.max
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PhotoFilesTest {
-    private val dir = File("build/tmp/photos").apply { deleteRecursively(); mkdirs() }
+    // own temp dir: Gradle may clear build/tmp while tests run
+    private val dir = java.nio.file.Files.createTempDirectory("photos").toFile().apply { deleteOnExit() }
 
     @Test fun `a large photo is scaled down to the stored size`() {
         val src = File(dir, "big.jpg").also { writeSyntheticPhoto(it, 4096, 3072) }

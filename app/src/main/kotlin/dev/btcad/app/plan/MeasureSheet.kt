@@ -71,6 +71,7 @@ import dev.btcad.measure.ReadingSource
 import dev.btcad.measure.SessionState
 import dev.btcad.measure.AreaCheck
 import dev.btcad.measure.displayName
+import dev.btcad.measure.nameOf
 import dev.btcad.measure.SlotKind
 import dev.btcad.measure.SlotOrigin
 import dev.btcad.measure.SlotStatus
@@ -104,7 +105,7 @@ fun MeasureSheetContent(
     val active = session.activeSlot
     var filter by rememberSaveable { mutableStateOf(SlotFilter.ALL) }
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        if (active == null && lastLanded != null) LastResult(lastLanded, comma) { onSelect(lastLanded.id) }
+        if (active == null && lastLanded != null) LastResult(lastLanded, session.nameOf(lastLanded), comma) { onSelect(lastLanded.id) }
         else ActiveSlotHeader(active, session, comma, toleranceMetres, onMeasureArea, onStyleArea)
         Spacer(Modifier.padding(2.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -140,7 +141,7 @@ fun MeasureSheetContent(
         // takes what is left of the sheet, so the last rows never end up below the screen
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             items(session.slots.filter { matches(it, filter) }, key = { it.id }) { s ->
-                SlotRow(s, s.id == session.activeSlotId, comma) { onSelect(s.id) }
+                SlotRow(s, session.nameOf(s), s.id == session.activeSlotId, comma) { onSelect(s.id) }
             }
         }
     }
@@ -182,9 +183,9 @@ private fun matches(s: MeasurementSlot, f: SlotFilter) = when (f) {
 internal fun displayName(s: MeasurementSlot): String = s.displayName()
 
 @Composable
-private fun LastResult(s: MeasurementSlot, comma: Boolean, onMeasureAgain: () -> Unit) {
+private fun LastResult(s: MeasurementSlot, name: String, comma: Boolean, onMeasureAgain: () -> Unit) {
     val color = LocalPalette.current.status(s.status)
-    Text("Last result · ${displayName(s)}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+    Text("Last result · $name", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
     Row(verticalAlignment = Alignment.Bottom) {
         Text(s.effectiveValue?.let { Format.metres(it, comma) } ?: "", style = Mono.copy(fontSize = 40.sp, lineHeight = 44.sp), color = color)
         Spacer(Modifier.width(12.dp))
@@ -209,7 +210,7 @@ private fun ActiveSlotHeader(active: MeasurementSlot?, session: SessionState, co
     }
     val color = if (active.status == SlotStatus.UNMEASURED) palette.active else palette.status(active.status)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(displayName(active), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(session.nameOf(active), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (session.queue.isNotEmpty()) Text("Guided · ${session.queue.count { session.slot(it)?.effectiveValue == null }} left  ", style = MaterialTheme.typography.labelLarge, color = palette.active)
         active.delta?.let { Text("Δ " + Format.delta(it, comma) + " " + glyph(active.status), style = Mono.copy(fontSize = 16.sp), color = color) }
     }
@@ -241,7 +242,7 @@ private fun AreaHeader(area: MeasurementSlot, session: SessionState, comma: Bool
     val check = remember(area, session) { AreaCheck.of(area, session) }
     val total = area.points.size + area.diagonalsNeeded
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(displayName(area), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(session.nameOf(area), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         // swatch + pencil: rename and colour the surface (F-47)
         androidx.compose.material3.IconButton(onClick = { onStyleArea(area.id) }) {
             Icon(dev.btcad.app.ui.Lucide.Palette, "Name and colour", tint = area.color?.let { Color(it) } ?: autoAreaColor(area.id))
@@ -281,7 +282,7 @@ private fun glyph(s: SlotStatus) = when (s) {
 }
 
 @Composable
-private fun SlotRow(s: MeasurementSlot, active: Boolean, comma: Boolean, onClick: () -> Unit) {
+private fun SlotRow(s: MeasurementSlot, name: String, active: Boolean, comma: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val color = if (active) palette.active else palette.status(s.status)
     Row(
@@ -290,7 +291,7 @@ private fun SlotRow(s: MeasurementSlot, active: Boolean, comma: Boolean, onClick
     ) {
         Text(glyph(s.status), color = color, style = Mono.copy(fontSize = 20.sp), modifier = Modifier.width(32.dp))
         Column(Modifier.weight(1f)) {
-            Text(displayName(s), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
             val drawn = if (s.drawnValue.isNaN()) "" else (if (s.origin == dev.btcad.measure.SlotOrigin.SKETCH) "sketched " else "drawn ") + Format.metres(s.drawnValue, comma)
             Text(if (s.kind == SlotKind.POLYGON) Format.area(s.drawnArea ?: 0.0, comma) else drawn, style = MaterialTheme.typography.bodySmall)
         }

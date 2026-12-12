@@ -27,6 +27,9 @@ data class CanvasPalette(
     val labelHalo: Color,
     val minLineWidthPx: Float,
     val monochrome: Boolean,
+    /** Sunlight: thicker measurement lines and bigger labels, so they survive glare. */
+    val strokeScale: Float = 1f,
+    val labelScale: Float = 1f,
 ) {
     fun status(s: SlotStatus): Color = when (s) {
         SlotStatus.UNMEASURED -> unmeasured
@@ -49,19 +52,37 @@ data class CanvasPalette(
     }
 }
 
+// "Paper" is shown as Blueprint: white linework on blueprint blue; status colours are light so they read on it
 val PaperPalette = CanvasPalette(
-    background = Color(0xFFFAFAF7), defaultLine = Color(0xFF1A1A1A), unmeasured = Color(0xFF6B7280),
-    active = Color(0xFF1F5FAF), ok = Color(0xFF1B7F3B), warn = Color(0xFFB26A00), conflict = Color(0xFFB3261E),
-    computed = Color(0xFF7A4FB3), snap = Color(0xFFE8590C), labelHalo = Color(0xFFFAFAF7),
+    background = Color(0xFF1B4F8C), defaultLine = Color(0xFFEAF2FF), unmeasured = Color(0xFFB9CCE6),
+    active = Color(0xFFFFE066), ok = Color(0xFF8DF0A8), warn = Color(0xFFFFC266), conflict = Color(0xFFFF9C9C),
+    computed = Color(0xFFD9C2FF), snap = Color(0xFFFFA866), labelHalo = Color(0xFF1B4F8C),
     minLineWidthPx = 1.5f, monochrome = false,
 )
-val SunPalette = PaperPalette.copy(background = Color.White, defaultLine = Color.Black, labelHalo = Color.White, minLineWidthPx = 3f, monochrome = true)
+// direct sun: pure white, black drawing, darker status colours, thick lines, big labels
+val SunPalette = PaperPalette.copy(
+    background = Color.White, defaultLine = Color.Black, unmeasured = Color(0xFF2B2B2B),
+    active = Color(0xFF0033A0), ok = Color(0xFF006B1F), warn = Color(0xFF8A4B00), conflict = Color(0xFF9B0000),
+    computed = Color(0xFF4B1F8A), snap = Color(0xFFC23E00), labelHalo = Color.White,
+    minLineWidthPx = 3f, monochrome = true, strokeScale = 1.6f, labelScale = 1.25f,
+)
 val NightPalette = CanvasPalette(
     background = Color(0xFF101214), defaultLine = Color(0xFFE6E6E6), unmeasured = Color(0xFF9AA0A6),
     active = Color(0xFF8AB4F8), ok = Color(0xFF6DD58C), warn = Color(0xFFFFB74D), conflict = Color(0xFFF2B8B5),
     computed = Color(0xFFCFBCFF), snap = Color(0xFFFF9E5E), labelHalo = Color(0xFF101214),
     minLineWidthPx = 1.5f, monochrome = false,
 )
+
+/** Status colours for light UI surfaces (sheet, dialogs, chips): Blueprint's light colours would vanish there. */
+val LightSurfacePalette = CanvasPalette(
+    background = Color(0xFFFAFAF7), defaultLine = Color(0xFF1A1A1A), unmeasured = Color(0xFF6B7280),
+    active = Color(0xFF1F5FAF), ok = Color(0xFF1B7F3B), warn = Color(0xFFB26A00), conflict = Color(0xFFB3261E),
+    computed = Color(0xFF7A4FB3), snap = Color(0xFFE8590C), labelHalo = Color(0xFFFAFAF7),
+    minLineWidthPx = 1.5f, monochrome = false,
+)
+
+/** Palette for app UI around the plan; the plan itself uses [palette]. */
+fun PlanTheme.uiPalette() = if (this == PlanTheme.PAPER) LightSurfacePalette else palette()
 
 fun PlanTheme.palette() = when (this) {
     PlanTheme.PAPER -> PaperPalette
@@ -84,8 +105,17 @@ private val DarkScheme = darkColorScheme(
 
 @Composable
 fun BtCadTheme(theme: PlanTheme, content: @Composable () -> Unit) {
+    // dark status-bar icons on the light app bars; with phone night mode on they were white on white
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (!view.isInEditMode) androidx.compose.runtime.SideEffect {
+        val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
+        androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = theme != PlanTheme.NIGHT
+            isAppearanceLightNavigationBars = theme != PlanTheme.NIGHT
+        }
+    }
     MaterialTheme(colorScheme = if (theme == PlanTheme.NIGHT) DarkScheme else LightScheme) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides theme.palette(), content = content)
+        androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides theme.uiPalette(), content = content)
     }
 }
 
