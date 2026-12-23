@@ -55,6 +55,7 @@ public object ProjectCodec {
             "I", esc(i.id), esc(i.asset), esc(i.label), num(i.center.x), num(i.center.y), num(i.width), num(i.depth),
             num(i.rotationDeg), i.round.toString(), esc(i.widthSlot), esc(i.depthSlot),
             i.color?.toString() ?: NULL, num(i.postSize), num(i.postSpacing), i.gaps.joinToString(",") { num(it) },
+            num(i.wallThickness), num(i.height), i.flipHinge.toString(), i.flipSwing.toString(), i.snap.toString(),
         )
         p.state.northDeg?.let { line("N", num(it)) }
         p.state.site?.let { line("G", num(it.lat), num(it.lon), num(it.accuracyM)) }
@@ -117,6 +118,10 @@ public object ProjectCodec {
                     color = f.getOrNull(12)?.let { if (it == NULL) null else it.toLong() },
                     postSize = f.getOrNull(13)?.let(::optNum), postSpacing = f.getOrNull(14)?.let(::optNum),
                     gaps = f.getOrNull(15)?.split(',')?.filter { it.isNotEmpty() }?.map { it.toDouble() }.orEmpty(),
+                    // F-57–F-59, older files have none of these
+                    wallThickness = f.getOrNull(16)?.let(::optNum), height = f.getOrNull(17)?.let(::optNum),
+                    flipHinge = f.getOrNull(18)?.toBooleanStrict() ?: false, flipSwing = f.getOrNull(19)?.toBooleanStrict() ?: false,
+                    snap = f.getOrNull(20)?.toBooleanStrict() ?: true,
                 )
                 else -> return null
             }

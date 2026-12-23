@@ -64,6 +64,8 @@ fun itemColor(g: AssetGroup?): Color = when (g) {
     AssetGroup.WATER -> Color(0xFF1E88C8)
     AssetGroup.PLAY -> Color(0xFFE07B1F)
     AssetGroup.OUTDOOR_LIVING -> Color(0xFF8D6E63)
+    AssetGroup.DOOR -> Color(0xFF9A6B3F)
+    AssetGroup.INTERIOR -> Color(0xFF7B6A9E)
     AssetGroup.SHAPE, null -> Color(0xFF7A7F87)
 }
 
@@ -111,13 +113,13 @@ fun assetIcon(id: String): ImageVector = when (id) {
 }
 
 private val groupNames = mapOf(
-    AssetGroup.SHAPE to "Basic shapes", AssetGroup.BUILDING to "Buildings", AssetGroup.FENCE to "Fences and walls", AssetGroup.SURFACE to "Paths and surfaces",
+    AssetGroup.SHAPE to "Basic shapes", AssetGroup.BUILDING to "Buildings and rooms", AssetGroup.DOOR to "Doors", AssetGroup.INTERIOR to "Furniture and fittings", AssetGroup.FENCE to "Fences and walls", AssetGroup.SURFACE to "Paths and surfaces",
     AssetGroup.PLANT to "Trees and plants", AssetGroup.WATER to "Water", AssetGroup.PLAY to "Play", AssetGroup.OUTDOOR_LIVING to "Outdoor living",
 )
 
 private fun size(a: Asset, comma: Boolean): String {
     fun n(v: Double) = Format.metres(v, comma, decimals = 2).removeSuffix(" m").trimEnd('0').trimEnd(',', '.')
-    return if (a.round) "Ø ${n(a.width)} m" else "${n(a.width)} × ${n(a.depth)} m"
+    return if (a.round) "Ø ${n(a.width)} m" else if (a.door != null) "${n(a.width)} m wide" else "${n(a.width)} × ${n(a.depth)} m"
 }
 
 /** F-44: the catalogue. Every item drops in at a typical size, in metres, ready to be measured. */
@@ -151,7 +153,9 @@ private fun AssetTile(a: Asset, comma: Boolean, modifier: Modifier, onClick: () 
         color = color.copy(alpha = 0.10f), contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (a.outline != null) OutlineIcon(a.outline!!, color) else AnimatedIcon(assetIcon(a.id), null, IconMotion.POP, trigger, tint = color, size = 28.dp)
+            if (a.outline != null) OutlineIcon(a.outline!!, color)
+            else if (a.group == AssetGroup.DOOR || a.group == AssetGroup.INTERIOR) SymbolIcon(a, color)
+            else AnimatedIcon(assetIcon(a.id), null, IconMotion.POP, trigger, tint = color, size = 28.dp)
             Text(
                 a.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center, minLines = 2,
@@ -170,6 +174,7 @@ fun ItemEditorSheet(
     decimalComma: Boolean,
     onSave: (label: String, width: Double, depth: Double, rotationDeg: Double) -> Unit,
     onStyle: (color: Long?, postSize: Double?, postSpacing: Double?, gaps: List<Double>) -> Unit,
+    onBuild: (wallThickness: Double?, height: Double?, flipHinge: Boolean, flipSwing: Boolean, snap: Boolean) -> Unit,
     onMeasure: (slotId: String) -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
@@ -192,14 +197,32 @@ fun ItemEditorSheet(
         .takeIf { it.none { g -> g == null } }?.filterNotNull()
     var rotation by remember(item.id) { mutableStateOf(item.rotationDeg.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }) }
     val wOk = ManualInput.parseMetres(width, unit)?.takeIf { it > 0.05 }
-    val dOk = if (item.round) wOk else ManualInput.parseMetres(depth, unit)?.takeIf { it >= 0.01 }
+    val depthOk = if (item.round) wOk else ManualInput.parseMetres(depth, unit)?.takeIf { it >= 0.01 }
     val rOk = rotation.replace(',', '.').toDoubleOrNull()
+    // F-57–F-59: walls for buildings and rooms, a leaf and its sides for doors, a height for everything
+    val asset = OutdoorAssets.byId(item.asset)
+    val door = asset?.door != null
+    val building = asset?.group == AssetGroup.BUILDING
+    var wallT by remember(item.id, unit) { mutableStateOf(fmt(item.wallThickness ?: 0.0)) }
+    var leaf by remember(item.id, unit) { mutableStateOf(fmt(item.depth)) }
+    var height by remember(item.id, unit) { mutableStateOf(item.height?.let(::fmt) ?: "") }
+    var flipHinge by remember(item.id) { mutableStateOf(item.flipHinge) }
+    var flipSwing by remember(item.id) { mutableStateOf(item.flipSwing) }
+    var snap by remember(item.id) { mutableStateOf(item.snap) }
+    // the keypad parser refuses 0, but here 0 means "plain lines"
+    fun zeroOrSize(t: String) = if (t.isBlank() || t.trim().replace(',', '.').toDoubleOrNull() == 0.0) 0.0 else ManualInput.parseMetres(t, unit)
+    val wallOk = if (building) zeroOrSize(wallT)?.takeIf { it in 0.0..2.0 } else item.wallThickness
+    val leafOk = zeroOrSize(leaf)?.takeIf { it in 0.0..0.5 }
+    val heightOk = if (height.isBlank()) null else ManualInput.parseMetres(height, unit)?.takeIf { it > 0 }
+    val dOk = if (door) leafOk else depthOk // a door's depth is its leaf
+    val buildOk = (!building || wallOk != null) && (!door || leafOk != null) && (height.isBlank() || heightOk != null)
     val kindColor = itemColor(OutdoorAssets.byId(item.asset)?.group)
     val tint = color?.let { Color(it) } ?: kindColor
     val stylesOk = !fence || (postOk != null && spacingOk != null && gapsOk != null)
     fun save() {
         if (wOk != null && dOk != null && rOk != null) onSave(label, wOk, dOk, rOk)
         if (stylesOk) onStyle(color, if (fence) postOk else item.postSize, if (fence) spacingOk else item.postSpacing, if (fence) gapsOk!! else item.gaps)
+        if (buildOk) onBuild(wallOk, heightOk, flipHinge, flipSwing, snap)
     }
 
     // fully open: half-open, the lower fields hid behind the navigation bar
@@ -220,6 +243,34 @@ fun ItemEditorSheet(
             if (!item.round) item.depthSlot?.let { ds ->
                 SizeRow(if (fence || item.asset.endsWith("wall")) "Thickness" else "Depth", unit.symbol, depth, { depth = it }, dOk != null, session.slot(ds)?.effectiveValue != null) { save(); onMeasure(ds) }
             }
+            if (building) OutlinedTextField(
+                wallT, { wallT = it }, label = { Text("Wall thickness") }, suffix = { Text(unit.symbol) }, singleLine = true, isError = wallOk == null,
+                supportingText = { Text(if (wallOk == null) "Enter a thickness, like 0,24, or 0 for plain lines" else if (asset?.wallsOutside == true) "Walls go outside the room size. 0 = plain lines." else "Walls go inside the outer size. 0 = plain lines.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
+            )
+            if (door) {
+                OutlinedTextField(
+                    leaf, { leaf = it }, label = { Text("Leaf thickness") }, suffix = { Text(unit.symbol) }, singleLine = true, isError = leafOk == null,
+                    supportingText = { Text(if (leafOk == null) "Enter a thickness up to 0,5 m, or 0" else "0 draws the door as a line") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(onClick = { flipHinge = !flipHinge }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Flip hinge side") }
+                    FilledTonalButton(onClick = { flipSwing = !flipSwing }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Open other way") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Snap to walls", style = MaterialTheme.typography.bodyLarge)
+                        Text("Off: the door stays where you put it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Switch(snap, { snap = it })
+                }
+            }
+            OutlinedTextField(
+                height, { height = it }, label = { Text("Height") }, suffix = { Text(unit.symbol) }, singleLine = true, isError = height.isNotBlank() && heightOk == null,
+                supportingText = { Text("For the 3D view. Leave empty if unknown.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
+            )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     rotation, { rotation = it }, label = { Text("Rotation") }, suffix = { Text("°") }, singleLine = true, isError = rOk == null,
@@ -252,7 +303,7 @@ fun ItemEditorSheet(
             Text("Colour", style = MaterialTheme.typography.titleSmall)
             ColorRow(color, kindColor) { color = it }
             // Done on its own full-width row: three buttons in one row squeezed it into a vertical strip
-            Button(onClick = { save(); onDismiss() }, enabled = wOk != null && dOk != null && rOk != null && stylesOk, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Done") }
+            Button(onClick = { save(); onDismiss() }, enabled = wOk != null && dOk != null && rOk != null && stylesOk && buildOk, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Done") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = { save(); onDuplicate() }, modifier = Modifier.weight(1f)) { AnimatedIcon(Lucide.Copy, null, IconMotion.NONE, 0, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Duplicate") }
                 OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) { AnimatedIcon(Lucide.Trash, null, IconMotion.NONE, 0, size = 18.dp, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(6.dp)); Text("Delete", color = MaterialTheme.colorScheme.error) }
@@ -366,6 +417,32 @@ fun AreaStyleDialog(name: String, color: Long?, auto: Color, onSave: (String, Lo
         confirmButton = { TextButton(onClick = { onSave(n, c); onDismiss() }) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Doors and furniture show their own plan symbol (F-58/F-60), fitted into the tile. */
+@Composable
+private fun SymbolIcon(a: Asset, color: Color) {
+    val lines = remember(a.id) {
+        val d = if (a.door != null) dev.btcad.measure.doorSymbol(a.door!!, a.width, 0.0, 0.0, false, false, a.height ?: 2.0)
+        else dev.btcad.measure.furnitureSymbol(a.id, a.width, a.depth) + (if (a.round) emptyList() else listOf(
+            dev.btcad.measure.SymbolLine(dev.btcad.measure.corners(dev.btcad.geometry.Vec2.ZERO, a.width, a.depth, 0.0), closed = true),
+        ))
+        if (a.round) d + dev.btcad.measure.SymbolLine((0 until 32).map { i -> val t = 2 * Math.PI * i / 32; dev.btcad.geometry.Vec2(a.width / 2 * kotlin.math.cos(t), a.width / 2 * kotlin.math.sin(t)) }, closed = true) else d
+    }
+    androidx.compose.foundation.Canvas(Modifier.size(36.dp)) {
+        val pts = lines.flatMap { it.points }
+        val minX = pts.minOf { it.x }; val maxX = pts.maxOf { it.x }; val minY = pts.minOf { it.y }; val maxY = pts.maxOf { it.y }
+        val k = (size.minDimension / maxOf(maxX - minX, maxY - minY, 1e-6)).toFloat() * 0.9f
+        val ox = size.width / 2 - ((minX + maxX) / 2).toFloat() * k
+        val oy = size.height / 2 + ((minY + maxY) / 2).toFloat() * k
+        val dash = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
+        for (l in lines) {
+            val p = androidx.compose.ui.graphics.Path()
+            l.points.forEachIndexed { i, v -> val x = ox + v.x.toFloat() * k; val y = oy - v.y.toFloat() * k; if (i == 0) p.moveTo(x, y) else p.lineTo(x, y) }
+            if (l.closed) p.close()
+            drawPath(p, color, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round, pathEffect = if (l.dashed) dash else null))
+        }
+    }
 }
 
 /** The shape itself as the tile icon: a parallelogram looks like a parallelogram. */

@@ -27,6 +27,7 @@ import dev.btcad.measure.SlotKind
 import dev.btcad.measure.SlotOrigin
 import dev.btcad.measure.itemCorners
 import dev.btcad.measure.itemSize
+import dev.btcad.measure.door
 import dev.btcad.measure.SlotStatus
 import dev.btcad.measure.Tolerance
 import kotlinx.coroutines.withTimeoutOrNull
@@ -103,6 +104,9 @@ sealed interface PlanEffect {
 }
 
 @OptIn(FlowPreview::class)
+/** A dragged door snaps to a wall within this many finger radii (F-59). */
+private const val DOOR_SNAP = 2.0
+
 class PlanViewModel(app: Application) : AndroidViewModel(app) {
     private val container = app.container
     val session = MeasurementSession()
@@ -352,7 +356,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         val st = _ui.value
         st.moving?.let { m ->
             when (m) {
-                is ContextTarget.Item -> session.moveItem(m.id, onGrid(world, radius), newUndoStep = true)
+                is ContextTarget.Item -> session.moveItem(m.id, onGrid(world, radius), newUndoStep = true, snapRadius = radius * DOOR_SNAP)
                 is ContextTarget.Point -> session.movePoint(m.at, onGrid(world, radius))
                 else -> Unit
             }
@@ -465,7 +469,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         dragItem?.let { (id, grab) ->
-            session.moveItem(id, onGrid(world + grab, radius), newUndoStep = !dragMoved)
+            session.moveItem(id, onGrid(world + grab, radius), newUndoStep = !dragMoved, snapRadius = radius * DOOR_SNAP)
             dragMoved = true
             return
         }
@@ -561,7 +565,9 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
             val v = world - i.center
             val lx = v.x * kotlin.math.cos(r) - v.y * kotlin.math.sin(r)
             val ly = v.x * kotlin.math.sin(r) + v.y * kotlin.math.cos(r)
-            if (i.round) lx * lx + ly * ly <= (w / 2) * (w / 2) else kotlin.math.abs(lx) <= w / 2 && kotlin.math.abs(ly) <= d / 2
+            // a door is a line: grab it on the wall or anywhere in its swing
+            if (i.door != null) kotlin.math.abs(lx) <= w / 2 && (if (i.flipSwing) -ly else ly) in -0.3..(w + 0.05)
+            else if (i.round) lx * lx + ly * ly <= (w / 2) * (w / 2) else kotlin.math.abs(lx) <= w / 2 && kotlin.math.abs(ly) <= d / 2
         }?.id
     }
 
@@ -575,7 +581,8 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         // step off items already dropped here, so new ones don't pile up on one spot
         var c = center
         while (session.state.value.items.any { it.center.distanceTo(c) < 0.5 }) c += Vec2(1.5, -1.5)
-        val item = session.addItem(asset, c)
+        // a new door lands on the nearest wall in view (F-59); 3 m covers a dropped door's usual distance
+        val item = session.addItem(asset, c, snapRadius = if (asset.door != null) 3.0 else 0.0)
         _ui.update { it.copy(showLibrary = false, itemOpen = item.id, mode = Mode.SELECT, picked = emptyList(), preview = null) }
     }
 
@@ -589,6 +596,9 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
 
     fun styleSlot(id: String, label: String, color: Long?) = session.styleSlot(id, label, color)
 
+    fun buildItem(id: String, wallThickness: Double?, height: Double?, flipHinge: Boolean, flipSwing: Boolean, snap: Boolean) =
+        session.buildItem(id, wallThickness, height, flipHinge, flipSwing, snap)
+
     fun duplicateItem(id: String) {
         val st = session.state.value
         val src = st.items.firstOrNull { it.id == id } ?: return
@@ -597,6 +607,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         val copy = session.addItem(asset, src.center + Vec2(w * 0.25 + 0.5, -(d * 0.25 + 0.5)))
         session.updateItem(copy.id, src.label, w, d, src.rotationDeg)
         session.styleItem(copy.id, src.color, src.postSize, src.postSpacing, src.gaps)
+        session.buildItem(copy.id, src.wallThickness, src.height, src.flipHinge, src.flipSwing, src.snap)
         _ui.update { it.copy(itemOpen = copy.id) }
     }
 

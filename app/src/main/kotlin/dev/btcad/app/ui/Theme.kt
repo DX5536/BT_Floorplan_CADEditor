@@ -46,6 +46,17 @@ data class CanvasPalette(
         SlotStatus.MEASURED -> ok
     }
 
+    /** An item colour lifted toward white until it reads on a dark canvas (>= 3:1); light canvases keep it. */
+    fun ink(c: Color): Color {
+        val bg = background.luminance()
+        if (bg >= 0.3f) return c
+        fun contrast(x: Color) = (maxOf(x.luminance(), bg) + 0.05f) / (minOf(x.luminance(), bg) + 0.05f)
+        var t = 0f
+        var x = c
+        while (contrast(x) < 3f && t < 1f) { t += 0.1f; x = androidx.compose.ui.graphics.lerp(c, Color.White, t) }
+        return x
+    }
+
     /** Layer colour (AutoCAD Color Index) adapted to the canvas background. */
     fun layerColor(aci: Int): Color {
         if (monochrome) return defaultLine

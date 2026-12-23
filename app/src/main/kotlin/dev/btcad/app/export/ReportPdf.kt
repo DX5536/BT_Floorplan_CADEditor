@@ -11,6 +11,10 @@ import android.graphics.pdf.PdfDocument
 import dev.btcad.app.plan.RenderModel
 import androidx.compose.ui.graphics.toArgb
 import dev.btcad.measure.itemCorners
+import dev.btcad.measure.door
+import dev.btcad.measure.itemSymbol
+import dev.btcad.measure.itemWalls
+import dev.btcad.measure.toWorld
 import dev.btcad.measure.itemSize
 import dev.btcad.measure.Report
 import dev.btcad.measure.SessionState
@@ -178,9 +182,17 @@ object ReportPdf {
                 if (item.round) {
                     c.drawCircle(cx, cy, (iw / 2 * scale).toFloat(), fill); c.drawCircle(cx, cy, (iw / 2 * scale).toFloat(), edge)
                 } else {
-                    val q = st.itemCorners(item.id)!!.map { plan.local(it) }.map { px(it.first) to py(it.second) }
-                    val path = Path().apply { moveTo(q[0].first, q[0].second); q.drop(1).forEach { lineTo(it.first, it.second) }; close() }
-                    c.drawPath(path, fill); c.drawPath(path, edge)
+                    fun path(pts: List<dev.btcad.geometry.Vec2>, close: Boolean = true): Path {
+                        val q = pts.map { plan.local(it) }.map { px(it.first) to py(it.second) }
+                        return Path().apply { moveTo(q[0].first, q[0].second); q.drop(1).forEach { lineTo(it.first, it.second) }; if (close) close() }
+                    }
+                    // F-57–F-60: walls as a solid band, doors and furniture as their plan symbol
+                    val walls = st.itemWalls(item.id)
+                    if (walls != null) {
+                        val band = path(walls.first).apply { addPath(path(walls.second)); fillType = Path.FillType.EVEN_ODD }
+                        c.drawPath(band, Paint(fill).apply { alpha = 150 }); c.drawPath(path(walls.first), edge); c.drawPath(path(walls.second), edge)
+                    } else if (item.door == null) path(st.itemCorners(item.id)!!).let { c.drawPath(it, fill); c.drawPath(it, edge) }
+                    for (l in st.itemSymbol(item.id)) c.drawPath(path(l.points.map { item.toWorld(it) }, l.closed), edge)
                 }
                 itemText.color = colour
                 c.drawText(item.label, cx, cy - 9f, itemText)

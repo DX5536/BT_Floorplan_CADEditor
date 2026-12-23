@@ -5,6 +5,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.RestartAlt
@@ -137,7 +138,7 @@ private val SheetPeek = 196.dp // fits the 46 sp readout and the 56 dp keys
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -> Unit = {}) {
+fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -> Unit = {}, onOpen3d: () -> Unit = {}) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val session by vm.sessionState.collectAsStateWithLifecycle()
     val device by vm.deviceState.collectAsStateWithLifecycle()
@@ -234,7 +235,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                     LucideButton(Lucide.Undo2, "Undo", IconMotion.TWIST_BACK, vm::undo)
                     ThemeMenu(ui.theme, vm::setTheme)
                     LucideButton(Lucide.Layers, "Layers", IconMotion.NUDGE_UP, { showLayers = true }, enabled = ui.render != null)
-                    OverflowMenu(vm, ui, onOpen = { openDoc.launch(arrayOf("*/*")) }, onNorth = { showNorth = true }, onSite = { showSite = true }, onSettings = onOpenSettings)
+                    OverflowMenu(vm, ui, onOpen = { openDoc.launch(arrayOf("*/*")) }, onNorth = { showNorth = true }, onSite = { showSite = true }, onSettings = onOpenSettings, on3d = onOpen3d)
                 },
             )
         },
@@ -382,6 +383,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
             item, session, ui.decimalComma,
             onSave = { l, w, d, r -> vm.updateItem(id, l, w, d, r) },
             onStyle = { c, ps, sp, g -> vm.styleItem(id, c, ps, sp, g) },
+            onBuild = { t, h, fh, fs, sn -> vm.buildItem(id, t, h, fh, fs, sn) },
             onMeasure = vm::measureItem, onDuplicate = { vm.duplicateItem(id) }, onDelete = { vm.removeItem(id) },
             onDismiss = { vm.openItem(null) },
         )
@@ -409,7 +411,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
 }
 
 @Composable
-private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit, onNorth: () -> Unit, onSite: () -> Unit, onSettings: () -> Unit) {
+private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit, onNorth: () -> Unit, onSite: () -> Unit, onSettings: () -> Unit, on3d: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     LucideButton(Lucide.EllipsisVertical, "More", IconMotion.NUDGE_UP, { open = true })
     // grouped: plan file, measuring, this plan's place; app-wide view and tolerance settings live in Settings
@@ -431,6 +433,7 @@ private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit,
             leadingIcon = { Icon(Icons.Default.Place, null) }, onClick = { open = false; onSite() }, enabled = ui.render != null,
         )
         HorizontalDivider()
+        DropdownMenuItem(text = { Text("3D view") }, leadingIcon = { Icon(Icons.Default.ViewInAr, null) }, onClick = { open = false; on3d() })
         DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { open = false; onSettings() })
     }
 }

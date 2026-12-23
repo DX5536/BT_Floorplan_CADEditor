@@ -70,3 +70,13 @@ Every milestone runs the project loop (see [CLAUDE.md](../CLAUDE.md#workflow)): 
 - [x] North from a compass reading, north arrow, bearings, north-up view (F-50)
 - [x] Plan lettering in osifont (ISO 3098)
 - [ ] Debt: items always above surfaces; hidden layers not saved; magnetic declination; fence posts sit under the active slot line; per-edge slots for slanted shapes
+
+### M10 — rooms, doors, furniture (done, phone-tested, not committed)
+- [x] Rooms and wall thickness on buildings (F-57)
+- [x] CAD doors, 12 kinds, flips, optional leaf thickness (F-58)
+- [x] Doors snap into walls of buildings, shapes and fences; off per door (F-59)
+- [x] Furniture and fittings catalogue with symbols (F-60)
+- [x] Item heights stored (F-61); tilted shots typed in the keypad (F-62)
+- [x] Item colours lifted to 3:1 on Blueprint and dark canvases
+- [x] 3D view on SceneView 2.3, flat light, plan colours (F-63)
+- [ ] Next: CC0 furniture/door models in 3D; DXF lines in 3D; windows; doors follow their wall; snap doors to DXF lines; cross-laser helpers (level-line heights, stake-out)

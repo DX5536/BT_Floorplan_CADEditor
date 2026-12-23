@@ -68,6 +68,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.sceneview) // 3D view (F-63), Apache-2.0, on Filament
 
     debugImplementation(libs.compose.ui.test.manifest)
 

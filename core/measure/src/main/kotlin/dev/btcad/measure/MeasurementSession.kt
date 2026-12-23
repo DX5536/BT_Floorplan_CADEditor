@@ -291,16 +291,35 @@ public class MeasurementSession(
     // ---- sketch items (F-44) -----------------------------------------------------------------------------------
 
     /** Drops [asset] at [center] at its typical size; its width (and depth) become slots, queued to be measured next. */
-    public fun addItem(asset: Asset, center: Vec2): SketchItem {
+    public fun addItem(asset: Asset, center: Vec2, snapRadius: Double = 0.0): SketchItem {
         val w = MeasurementSlot(nextId("S"), SlotKind.DISTANCE, SlotOrigin.SKETCH, emptyList(), drawnValue = asset.width)
-        val d = if (asset.round) null else MeasurementSlot(nextId("S"), SlotKind.DISTANCE, SlotOrigin.SKETCH, emptyList(), drawnValue = asset.depth)
+        // doors: only the opening width is measured; the leaf thickness is typed (0 = drawn as a line)
+        val d = if (asset.round || asset.door != null) null else MeasurementSlot(nextId("S"), SlotKind.DISTANCE, SlotOrigin.SKETCH, emptyList(), drawnValue = asset.depth)
         val item = SketchItem(
             nextId("I"), asset.id, asset.name, center, asset.width, asset.depth, 0.0, asset.round, w.id, d?.id,
-            postSize = asset.postSize, postSpacing = asset.postSpacing,
+            postSize = asset.postSize, postSpacing = asset.postSpacing, wallThickness = asset.wallThickness, height = asset.height,
         )
         val ids = listOfNotNull(w.id, d?.id)
-        update { st -> st.copy(slots = st.slots + listOfNotNull(w, d), items = st.items + item, queue = ids + (st.queue - ids.toSet()), activeSlotId = w.id) }
-        return item
+        update { st -> st.copy(slots = st.slots + listOfNotNull(w, d), items = st.items + item, queue = ids + (st.queue - ids.toSet()), activeSlotId = w.id).snapped(item.id, center, snapRadius) }
+        return state.value.items.first { it.id == item.id }
+    }
+
+    /** Walls, height and door options (F-57–F-59); no effect on measurements. */
+    public fun buildItem(id: String, wallThickness: Double?, height: Double?, flipHinge: Boolean, flipSwing: Boolean, snap: Boolean): Unit = update { st ->
+        st.copy(items = st.items.map { if (it.id == id) it.copy(wallThickness = wallThickness, height = height, flipHinge = flipHinge, flipSwing = flipSwing, snap = snap) else it })
+    }
+
+    /** A door that snaps lands on the nearest wall within [radius] (F-59); anything else just moves to [at]. */
+    private fun SessionState.snapped(id: String, at: Vec2, radius: Double): SessionState {
+        val item = items.firstOrNull { it.id == id } ?: return this
+        val hit = if (item.door != null && item.snap && radius > 0) doorSnap(id, at, radius) else null
+        return copy(items = items.map {
+            if (it.id != id) it
+            else if (hit != null) it.copy(center = hit.center, rotationDeg = hit.rotationDeg, wallThickness = hit.wallThickness)
+            // a door pulled off its wall stands alone: no wall band to cut
+            else if (it.door != null && radius > 0) it.copy(center = at, wallThickness = 0.0)
+            else it.copy(center = at)
+        })
     }
 
     /** Typed size, name or rotation. A typed size replaces that side's measurement: the user said so. */
@@ -354,8 +373,8 @@ public class MeasurementSession(
         st.copy(slots = st.slots.toMutableList().also { l -> val t = l[a]; l[a] = l[b]; l[b] = t })
     }
 
-    public fun moveItem(id: String, center: Vec2, newUndoStep: Boolean): Unit = update(record = newUndoStep) { st ->
-        st.copy(items = st.items.map { if (it.id == id) it.copy(center = center) else it })
+    public fun moveItem(id: String, center: Vec2, newUndoStep: Boolean, snapRadius: Double = 0.0): Unit = update(record = newUndoStep) { st ->
+        st.snapped(id, center, snapRadius)
     }
 
     /** The item and its size slots; their readings go to the inbox like any removed slot's. */

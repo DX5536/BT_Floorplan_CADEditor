@@ -40,4 +40,13 @@ class ManualInputTest {
         assertEquals("+0,012", Format.delta(0.012, decimalComma = true))
         assertEquals("−0,003", Format.delta(-0.003, decimalComma = true))
     }
+
+    @Test fun `a tilted shot gives the horizontal distance and the height (F-62)`() {
+        // the meter's own cosine mode: 2,872 m at 65,0° showed 1,214 m across and 2,603 m up
+        assertEquals(1.214, ManualInput.tilted(2.872, 65.0, height = false)!!, 0.0005)
+        assertEquals(2.603, ManualInput.tilted(2.872, 65.0, height = true)!!, 0.0005)
+        assertEquals(1.214, ManualInput.tilted(2.872, -65.0, height = false)!!, 0.0005)
+        assertNull(ManualInput.tilted(2.0, 95.0, height = false))
+        assertNull(ManualInput.tilted(2.0, 90.0, height = false)) // straight up: nothing across
+    }
 }

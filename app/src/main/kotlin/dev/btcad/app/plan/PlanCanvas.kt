@@ -60,6 +60,14 @@ import dev.btcad.measure.OutdoorAssets
 import dev.btcad.measure.itemCorners
 import dev.btcad.measure.itemSize
 import dev.btcad.measure.postOffsets
+import dev.btcad.measure.SketchItem
+import dev.btcad.measure.SymbolLine
+import dev.btcad.measure.door
+import dev.btcad.measure.itemSymbol
+import dev.btcad.measure.itemWalls
+import dev.btcad.measure.toWorld
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeJoin
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -186,7 +194,12 @@ fun PlanCanvas(
         if (!viewport.fitted) {
             // sketches grow beyond the (empty) drawing: fit to what was drawn on it too
             val own = session.slots.flatMap { it.points } + session.items.flatMap { session.itemCorners(it.id).orEmpty() }
-            val bounds = dev.btcad.geometry.Box.of(own)?.union(model.bounds) ?: model.bounds
+            // a new sketch's page is an empty 30 × 20 m: fit to the drawing alone, so one room fills the screen
+            val blank = model.batches.isEmpty() && model.texts.isEmpty() && model.shapes.isEmpty()
+            val bounds = dev.btcad.geometry.Box.of(own)?.let { b ->
+                if (!blank) b.union(model.bounds)
+                else b.center.let { c -> val r = maxOf(b.width, b.height, 2.0) * 0.6; dev.btcad.geometry.Box(c.x - r, c.y - r, c.x + r, c.y + r) }
+            } ?: model.bounds
             viewport.fit(model, size, topPx, bottomPx, bounds)
         }
     }
@@ -463,7 +476,7 @@ private fun DrawScope.drawScene(
         if (ui.mode != Mode.TWO_POINT) drawLabel(canvas, "${i + 1}", p + Offset(0f, -12 * dp), palette.snap, 12 * dp, monoPaint, haloPaint, palette, 0f)
     }
 
-    drawFencePosts(model, session, vp, dp)
+    drawFencePosts(model, session, vp, palette, dp)
 
     // ends of the selected line numbered 1 → 2: the direction its compass bearing is read in (F-50)
     session.activeSlot?.takeIf { it.kind != SlotKind.POLYGON && it.points.size >= 2 && ui.mode == Mode.SELECT }?.let { s ->
@@ -495,7 +508,7 @@ private fun DrawScope.drawItems(
 ) {
     for (item in session.items) {
         val (w, d) = session.itemSize(item.id) ?: continue
-        val color = item.color?.let { Color(it) } ?: itemColor(OutdoorAssets.byId(item.asset)?.group)
+        val color = palette.ink(item.color?.let { Color(it) } ?: itemColor(OutdoorAssets.byId(item.asset)?.group))
         val selected = item.id == ui.itemOpen
         val c = vp.toScreen(model, item.center)
         val posts = item.postOffsets(w)
@@ -506,18 +519,34 @@ private fun DrawScope.drawItems(
             val start = item.center - ux * (w / 2)
             drawLine(color, vp.toScreen(model, start), vp.toScreen(model, start + ux * w), maxOf(2f * dp, (d * vp.scale).toFloat()), StrokeCap.Butt)
             if (selected) drawLine(palette.active.copy(alpha = 0.3f), vp.toScreen(model, start), vp.toScreen(model, start + ux * w), 12 * dp, StrokeCap.Round)
-            drawFencePosts(model, session, vp, dp, item.id)
+            drawFencePosts(model, session, vp, palette, dp, item.id)
         } else if (item.round) {
             val r = (w / 2 * vp.scale).toFloat()
             drawCircle(palette.fill(color, 0.16f), r, c)
             drawCircle(color, r, c, style = Stroke((if (selected) 3f else 1.5f) * dp))
             drawCircle(color, 2.5f * dp, c) // trunk / centre
+        } else if (item.door != null) {
+            // F-58: cut the opening out of the wall band, then the door's plan symbol
+            val t = item.wallThickness ?: 0.0
+            if (t > 1e-4) drawPath(polyPath(dev.btcad.measure.corners(item.center, w, t + 0.004, item.rotationDeg).map { vp.toScreen(model, it) }), palette.background)
+            drawSymbol(model, vp, item, session.itemSymbol(item.id), color, (if (selected) 2.5f else 1.5f) * dp, dp)
         } else {
             val pts = session.itemCorners(item.id)!!.map { vp.toScreen(model, it) }
-            val path = Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
-            // walls are solid; everything else a light footprint
-            drawPath(path, if (item.asset.endsWith("wall")) color.copy(alpha = 0.75f) else palette.fill(color, 0.16f))
-            drawPath(path, color, style = Stroke((if (selected) 3f else 1.5f) * dp))
+            val path = polyPath(pts)
+            val walls = session.itemWalls(item.id)
+            if (walls != null) {
+                // F-57: the wall band between the outer and inner outline, solid like a CAD section
+                drawPath(polyPath(walls.second.map { vp.toScreen(model, it) }), palette.fill(color, 0.10f))
+                val band = polyPath(walls.first.map { vp.toScreen(model, it) }).apply { addPath(polyPath(walls.second.map { vp.toScreen(model, it) })); fillType = PathFillType.EvenOdd }
+                drawPath(band, color.copy(alpha = 0.75f))
+                drawPath(polyPath(walls.first.map { vp.toScreen(model, it) }), color, style = Stroke((if (selected) 3f else 1.5f) * dp))
+                drawPath(polyPath(walls.second.map { vp.toScreen(model, it) }), color, style = Stroke(1f * dp))
+            } else {
+                // walls are solid; everything else a light footprint
+                drawPath(path, if (item.asset.endsWith("wall")) color.copy(alpha = 0.75f) else palette.fill(color, 0.16f))
+                drawPath(path, color, style = Stroke((if (selected) 3f else 1.5f) * dp))
+            }
+            drawSymbol(model, vp, item, session.itemSymbol(item.id), color, 1f * dp, dp)
         }
         if (selected) drawCircle(palette.active.copy(alpha = 0.18f), 10 * dp, c)
         if (labels) {
@@ -527,6 +556,18 @@ private fun DrawScope.drawItems(
                 drawLabel(drawContext.canvas.nativeCanvas, item.label, c + Offset(0f, -6 * dp), color, 11 * dp, mono, halo, palette, 0f)
             }
         }
+    }
+}
+
+private fun polyPath(pts: List<Offset>) = Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
+
+/** A door or furniture symbol (F-58/F-60), local metres turned into screen strokes. */
+private fun DrawScope.drawSymbol(model: RenderModel, vp: Viewport, item: SketchItem, lines: List<SymbolLine>, color: Color, width: Float, dp: Float) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(4 * dp, 3 * dp))
+    for (l in lines) {
+        val pts = l.points.map { vp.toScreen(model, item.toWorld(it)) }
+        val path = Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; if (l.closed) close() }
+        drawPath(path, color, style = Stroke(width, join = StrokeJoin.Round, pathEffect = if (l.dashed) dash else null))
     }
 }
 
@@ -736,13 +777,13 @@ private fun DrawScope.drawNorthArrow(northDeg: Double, vp: Viewport, palette: Ca
 }
 
 /** Square posts at their real size (F-46); drawn again after the size lines so the posts stay on top. */
-private fun DrawScope.drawFencePosts(model: RenderModel, session: SessionState, vp: Viewport, dp: Float, only: String? = null) {
+private fun DrawScope.drawFencePosts(model: RenderModel, session: SessionState, vp: Viewport, palette: CanvasPalette, dp: Float, only: String? = null) {
     for (item in session.items) {
         if (only != null && item.id != only) continue
         val (w, d) = session.itemSize(item.id) ?: continue
         val posts = item.postOffsets(w)
         if (posts.isEmpty()) continue
-        val color = item.color?.let { Color(it) } ?: itemColor(OutdoorAssets.byId(item.asset)?.group)
+        val color = palette.ink(item.color?.let { Color(it) } ?: itemColor(OutdoorAssets.byId(item.asset)?.group))
         val r = Math.toRadians(item.rotationDeg)
         val ux = Vec2(kotlin.math.cos(r), kotlin.math.sin(r))
         val start = item.center - ux * (w / 2)

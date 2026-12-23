@@ -355,6 +355,15 @@ fun KeypadDialog(
     var label by remember { mutableStateOf("") }
     var source by remember { mutableStateOf(ReadingSource.MANUAL) }
     var error by remember { mutableStateOf(false) }
+    // F-62: the ZB-08 shows its tilt but never sends it, so it is typed off the meter's screen
+    var tilt by remember { mutableStateOf("") }
+    var height by remember { mutableStateOf(slot?.kind == SlotKind.HEIGHT) }
+    val tiltDeg = tilt.trim().replace(',', '.').replace("°", "").toDoubleOrNull()
+    fun submit(): Boolean {
+        if (tilt.isBlank()) return onSubmit(input, unit, kind, label.ifBlank { null }, source)
+        val part = tiltDeg?.let { t -> dev.btcad.measure.ManualInput.parseMetres(input, unit)?.let { dev.btcad.measure.ManualInput.tilted(it, t, height) } } ?: return false
+        return onSubmit(part.toString(), LengthUnit.M, kind, label.ifBlank { null }, source)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title ?: slot?.label ?: if (slot != null) "Enter value" else "New manual measurement") },
@@ -372,6 +381,16 @@ fun KeypadDialog(
                         FilterChip(selected = unit == u, onClick = { unit = u }, label = { Text(u.symbol) })
                     }
                 }
+                OutlinedTextField(
+                    value = tilt, onValueChange = { tilt = it; error = false }, label = { Text("Tilt on the meter (optional)") }, suffix = { Text("°") },
+                    singleLine = true, isError = tilt.isNotBlank() && tiltDeg == null,
+                    supportingText = { Text("For a shot that was not level: the angle at the top of the meter's screen") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                )
+                if (tilt.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = !height, onClick = { height = false }, label = { Text("Save the distance across") })
+                    FilterChip(selected = height, onClick = { height = true }, label = { Text("Save the height") })
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(selected = source == ReadingSource.MANUAL, onClick = { source = ReadingSource.MANUAL }, label = { Text("manual") })
                     FilterChip(selected = source == ReadingSource.TAPE, onClick = { source = ReadingSource.TAPE }, leadingIcon = { Icon(Icons.Default.Straighten, null) }, label = { Text("tape") })
@@ -386,7 +405,7 @@ fun KeypadDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { error = !onSubmit(input, unit, kind, label.ifBlank { null }, source) }) { Text("Save") } },
+        confirmButton = { TextButton(onClick = { error = !submit() }) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

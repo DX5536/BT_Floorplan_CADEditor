@@ -15,6 +15,17 @@ public enum class LengthUnit(public val metres: Double, public val symbol: Strin
  * "0,24+0,015" → 0.255 m, "6,5 cm" → 0.065 m. Returns null for anything invalid or ≤ 0.
  */
 public object ManualInput {
+    /**
+     * A tilted laser shot split into its parts (F-62): [slope] at [tiltDeg] from level gives the horizontal
+     * distance (× cos) or the height (× sin). The ZB-08 shows the tilt on its screen but never sends it.
+     * Null for a tilt outside ±90° or a part shorter than 1 mm.
+     */
+    public fun tilted(slope: Double, tiltDeg: Double, height: Boolean): Double? {
+        if (tiltDeg !in -90.0..90.0) return null
+        val r = Math.toRadians(tiltDeg)
+        return kotlin.math.abs(if (height) slope * kotlin.math.sin(r) else slope * kotlin.math.cos(r)).takeIf { it >= 0.001 }
+    }
+
     public fun parseMetres(input: String, defaultUnit: LengthUnit = LengthUnit.M): Double? {
         val s = input.trim().replace('×', '*').replace('÷', '/').replace('−', '-').replace(',', '.')
         if (s.isEmpty()) return null

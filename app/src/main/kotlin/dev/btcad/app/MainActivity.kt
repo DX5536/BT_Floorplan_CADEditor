@@ -39,7 +39,8 @@ class MainActivity : ComponentActivity() {
                 when (screen) {
                     "device" -> DeviceScreen(onBack = { screen = null })
                     "settings" -> dev.btcad.app.plan.SettingsScreen(vm, onBack = { screen = null })
-                    else -> PlanScreen(vm, onOpenDevice = { screen = "device" }, onOpenSettings = { screen = "settings" })
+                    "3d" -> dev.btcad.app.plan.View3dScreen(vm, onBack = { screen = null })
+                    else -> PlanScreen(vm, onOpenDevice = { screen = "device" }, onOpenSettings = { screen = "settings" }, onOpen3d = { screen = "3d" })
                 }
             }
         }

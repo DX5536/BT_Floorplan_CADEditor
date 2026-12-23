@@ -10,6 +10,10 @@ import dev.btcad.measure.SlotKind
 import dev.btcad.measure.SlotStatus
 import dev.btcad.measure.SlotOrigin
 import dev.btcad.measure.itemCorners
+import dev.btcad.measure.door
+import dev.btcad.measure.itemSymbol
+import dev.btcad.measure.itemWalls
+import dev.btcad.measure.toWorld
 import dev.btcad.measure.itemSize
 import dev.btcad.measure.postOffsets
 
@@ -45,7 +49,16 @@ object Exporter {
                     (c + c.first()).zipWithNext().forEach { (a, b) -> w.addLine(LAYER_SKETCH, u(a), u(b)) }
                 }
             } else if (item.round) w.addCircle(LAYER_SKETCH, u(item.center), iw / 2 / unitScale)
-            else st.itemCorners(item.id)!!.let { c -> (c + c.first()).zipWithNext().forEach { (a, b) -> w.addLine(LAYER_SKETCH, u(a), u(b)) } }
+            else {
+                fun loop(c: List<dev.btcad.geometry.Vec2>) = (c + c.first()).zipWithNext().forEach { (a, b) -> w.addLine(LAYER_SKETCH, u(a), u(b)) }
+                // F-57–F-60: wall band as outer + inner outline, doors and furniture as their plan symbol
+                val walls = st.itemWalls(item.id)
+                if (walls != null) { loop(walls.first); loop(walls.second) } else if (item.door == null) loop(st.itemCorners(item.id)!!)
+                for (l in st.itemSymbol(item.id)) {
+                    val pts = l.points.map { item.toWorld(it) }.let { if (l.closed) it + it.first() else it }
+                    pts.zipWithNext().forEach { (a, b) -> w.addLine(LAYER_SKETCH, u(a), u(b)) }
+                }
+            }
             w.addText(LAYER_SKETCH, u(item.center), 0.25 / unitScale, item.label, item.rotationDeg.let { if (it > 90 && it <= 270) it - 180 else it })
         }
         // rough lines nobody measured yet still belong to the sketch

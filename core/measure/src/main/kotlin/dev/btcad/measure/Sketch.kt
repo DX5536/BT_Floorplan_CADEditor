@@ -4,7 +4,7 @@ import dev.btcad.geometry.Vec2
 import kotlin.math.cos
 import kotlin.math.sin
 
-public enum class AssetGroup { SHAPE, BUILDING, FENCE, SURFACE, PLANT, WATER, PLAY, OUTDOOR_LIVING }
+public enum class AssetGroup { SHAPE, BUILDING, DOOR, INTERIOR, FENCE, SURFACE, PLANT, WATER, PLAY, OUTDOOR_LIVING }
 
 /** A catalogue entry: name and a typical size in metres (width along x, depth along y before rotation). */
 public data class Asset(
@@ -19,6 +19,13 @@ public data class Asset(
     val postSpacing: Double? = null,
     /** Outline in item-local units (x across the width, y across the depth, both −0,5..0,5); null = rectangle. */
     val outline: List<Vec2>? = null,
+    /** Buildings and rooms (F-57): default wall thickness, 0 = plain lines. */
+    val wallThickness: Double? = null,
+    /** Rooms are measured inside, so their walls go outside the size; buildings are measured outside. */
+    val wallsOutside: Boolean = false,
+    /** Typical height in metres, for the 3D view later (F-61). */
+    val height: Double? = null,
+    val door: DoorKind? = null,
 )
 
 /**
@@ -37,14 +44,59 @@ public object OutdoorAssets {
         Asset("right_triangle", "Right triangle", AssetGroup.SHAPE, 3.0, 2.0, outline = shape(-0.5 to -0.5, 0.5 to -0.5, -0.5 to 0.5)),
         Asset("l_shape", "L-shape", AssetGroup.SHAPE, 3.0, 3.0, outline = shape(-0.5 to -0.5, 0.5 to -0.5, 0.5 to 0.0, 0.0 to 0.0, 0.0 to 0.5, -0.5 to 0.5)),
 
-        Asset("house", "House", AssetGroup.BUILDING, 10.0, 8.0),
-        Asset("garage", "Garage", AssetGroup.BUILDING, 3.0, 6.0),
-        Asset("double_garage", "Double garage", AssetGroup.BUILDING, 6.0, 6.0),
-        Asset("carport", "Carport", AssetGroup.BUILDING, 3.0, 5.0),
-        Asset("shed", "Shed", AssetGroup.BUILDING, 2.5, 2.0),
-        Asset("pavilion", "Pavilion", AssetGroup.BUILDING, 3.0, 3.0),
-        Asset("pergola", "Pergola", AssetGroup.BUILDING, 4.0, 3.0),
-        Asset("greenhouse", "Greenhouse", AssetGroup.BUILDING, 3.0, 2.0),
+        // wall thicknesses: German masonry 36,5 / 24 / 11,5 cm; rooms are measured inside, walls drawn outside
+        Asset("room", "Room", AssetGroup.BUILDING, 4.0, 3.5, wallThickness = 0.115, wallsOutside = true, height = 2.5),
+        Asset("room_l", "L-shaped room", AssetGroup.BUILDING, 5.0, 4.0, outline = shape(-0.5 to -0.5, 0.5 to -0.5, 0.5 to 0.0, 0.0 to 0.0, 0.0 to 0.5, -0.5 to 0.5), wallThickness = 0.115, wallsOutside = true, height = 2.5),
+        Asset("house", "House", AssetGroup.BUILDING, 10.0, 8.0, wallThickness = 0.365, height = 6.0),
+        Asset("garage", "Garage", AssetGroup.BUILDING, 3.0, 6.0, wallThickness = 0.24, height = 2.5),
+        Asset("double_garage", "Double garage", AssetGroup.BUILDING, 6.0, 6.0, wallThickness = 0.24, height = 2.5),
+        Asset("carport", "Carport", AssetGroup.BUILDING, 3.0, 5.0, wallThickness = 0.0, height = 2.3),
+        Asset("shed", "Shed", AssetGroup.BUILDING, 2.5, 2.0, wallThickness = 0.1, height = 2.2),
+        Asset("pavilion", "Pavilion", AssetGroup.BUILDING, 3.0, 3.0, wallThickness = 0.0, height = 2.5),
+        Asset("pergola", "Pergola", AssetGroup.BUILDING, 4.0, 3.0, wallThickness = 0.0, height = 2.4),
+        Asset("greenhouse", "Greenhouse", AssetGroup.BUILDING, 3.0, 2.0, wallThickness = 0.0, height = 2.2),
+
+        // doors (F-58): width = clear opening (DIN 18101 nominal sizes), depth = leaf thickness, 0 = a line
+        Asset("door", "Door", AssetGroup.DOOR, 0.885, 0.0, height = 2.01, door = DoorKind.HINGED),
+        Asset("front_door", "Front door", AssetGroup.DOOR, 1.01, 0.0, height = 2.01, door = DoorKind.HINGED),
+        Asset("double_door", "Double door", AssetGroup.DOOR, 1.51, 0.0, height = 2.01, door = DoorKind.DOUBLE),
+        Asset("swing_door", "Swing door", AssetGroup.DOOR, 0.885, 0.0, height = 2.01, door = DoorKind.DOUBLE_ACTING),
+        Asset("sliding_door", "Sliding door", AssetGroup.DOOR, 0.885, 0.0, height = 2.01, door = DoorKind.SLIDING),
+        Asset("double_sliding_door", "Patio sliding door", AssetGroup.DOOR, 1.8, 0.0, height = 2.1, door = DoorKind.DOUBLE_SLIDING),
+        Asset("pocket_door", "Pocket door", AssetGroup.DOOR, 0.885, 0.0, height = 2.01, door = DoorKind.POCKET),
+        Asset("bifold_door", "Folding door", AssetGroup.DOOR, 0.9, 0.0, height = 2.01, door = DoorKind.BIFOLD),
+        Asset("revolving_door", "Revolving door", AssetGroup.DOOR, 2.0, 0.0, height = 2.2, door = DoorKind.REVOLVING),
+        Asset("garage_up_over", "Up-and-over garage door", AssetGroup.DOOR, 2.5, 0.0, height = 2.125, door = DoorKind.UP_AND_OVER),
+        Asset("garage_sectional", "Sectional garage door", AssetGroup.DOOR, 2.5, 0.0, height = 2.125, door = DoorKind.SECTIONAL),
+        Asset("roller_door", "Roller shutter door", AssetGroup.DOOR, 2.5, 0.0, height = 2.125, door = DoorKind.ROLLER),
+        Asset("opening", "Opening, no door", AssetGroup.DOOR, 0.9, 0.0, height = 2.01, door = DoorKind.OPENING),
+
+        // furniture (F-60): typical European footprints; back of the piece at +y
+        Asset("bed_double", "Double bed", AssetGroup.INTERIOR, 1.6, 2.0, height = 0.5),
+        Asset("bed_single", "Single bed", AssetGroup.INTERIOR, 0.9, 2.0, height = 0.5),
+        Asset("sofa", "Sofa", AssetGroup.INTERIOR, 2.1, 0.9, height = 0.85),
+        Asset("armchair", "Armchair", AssetGroup.INTERIOR, 0.85, 0.85, height = 0.85),
+        Asset("coffee_table", "Coffee table", AssetGroup.INTERIOR, 1.1, 0.6, height = 0.45),
+        Asset("dining_table", "Dining table", AssetGroup.INTERIOR, 1.4, 0.8, height = 0.75),
+        Asset("round_table", "Round table", AssetGroup.INTERIOR, 1.0, round = true, height = 0.75),
+        Asset("chair", "Chair", AssetGroup.INTERIOR, 0.45, 0.5, height = 0.9),
+        Asset("desk", "Desk", AssetGroup.INTERIOR, 1.4, 0.7, height = 0.75),
+        Asset("wardrobe", "Wardrobe", AssetGroup.INTERIOR, 1.5, 0.6, height = 2.1),
+        Asset("drawers", "Chest of drawers", AssetGroup.INTERIOR, 1.0, 0.5, height = 0.9),
+        Asset("shelf", "Bookshelf", AssetGroup.INTERIOR, 0.8, 0.35, height = 2.0),
+        Asset("tv_unit", "TV unit", AssetGroup.INTERIOR, 1.6, 0.45, height = 0.5),
+        Asset("kitchen_counter", "Kitchen counter", AssetGroup.INTERIOR, 2.4, 0.6, height = 0.9),
+        Asset("cooker", "Cooker", AssetGroup.INTERIOR, 0.6, 0.6, height = 0.9),
+        Asset("sink_unit", "Kitchen sink", AssetGroup.INTERIOR, 0.8, 0.6, height = 0.9),
+        Asset("fridge", "Fridge", AssetGroup.INTERIOR, 0.6, 0.65, height = 1.8),
+        Asset("dishwasher", "Dishwasher", AssetGroup.INTERIOR, 0.6, 0.6, height = 0.85),
+        Asset("washing_machine", "Washing machine", AssetGroup.INTERIOR, 0.6, 0.6, height = 0.85),
+        Asset("toilet", "Toilet", AssetGroup.INTERIOR, 0.4, 0.7, height = 0.4),
+        Asset("washbasin", "Washbasin", AssetGroup.INTERIOR, 0.6, 0.45, height = 0.85),
+        Asset("bathtub", "Bathtub", AssetGroup.INTERIOR, 1.7, 0.75, height = 0.6),
+        Asset("shower", "Shower", AssetGroup.INTERIOR, 0.9, 0.9, height = 2.0),
+        Asset("radiator", "Radiator", AssetGroup.INTERIOR, 1.0, 0.1, height = 0.6),
+        Asset("stairs", "Stairs", AssetGroup.INTERIOR, 1.0, 3.0, height = 2.75),
 
         Asset("terrace", "Terrace", AssetGroup.SURFACE, 5.0, 3.0),
         Asset("driveway", "Driveway", AssetGroup.SURFACE, 3.0, 8.0),
@@ -114,6 +166,13 @@ public data class SketchItem(
     val postSpacing: Double? = null,
     /** Fence gaps the user set from the start, post centre to post centre; the rest follow [postSpacing]. */
     val gaps: List<Double> = emptyList(),
+    /** Buildings: wall thickness (0 = lines). Doors: thickness of the wall they sit in, copied when they snap. */
+    val wallThickness: Double? = null,
+    val height: Double? = null,
+    /** Doors: hinge on the other side, open to the other side, stick to walls (F-58/F-59). */
+    val flipHinge: Boolean = false,
+    val flipSwing: Boolean = false,
+    val snap: Boolean = true,
 )
 
 /**

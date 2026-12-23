@@ -144,8 +144,11 @@ class SketchTest {
     @Test fun `catalogue has sensible outdoor sizes`() {
         assertTrue(OutdoorAssets.all.size >= 30)
         assertEquals(OutdoorAssets.all.size, OutdoorAssets.all.map { it.id }.toSet().size)
-        // fences and walls are thin: their depth is a thickness
-        OutdoorAssets.all.forEach { assertTrue(it.width in 0.3..30.0 && it.depth in (if (it.group == AssetGroup.FENCE) 0.03 else 0.3)..30.0, it.id) }
+        // fences, walls and radiators are thin; a door's depth is its leaf, a line (0) until the user sets one
+        OutdoorAssets.all.forEach {
+            val minDepth = when (it.group) { AssetGroup.DOOR -> 0.0; AssetGroup.FENCE, AssetGroup.INTERIOR -> 0.03; else -> 0.3 }
+            assertTrue(it.width in 0.3..30.0 && it.depth in minDepth..30.0, it.id)
+        }
         assertNotNull(OutdoorAssets.byId("swing"))
     }
 

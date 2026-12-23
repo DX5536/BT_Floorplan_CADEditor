@@ -85,10 +85,17 @@ Combined **laser distance meter + 5 m tape + cross-line laser + dual-axis inclin
 | F-54 | **Direct editing**: drag a line end or area corner (Select mode) to move it; drawn lengths and areas update, shared corners move together. Press and hold anything for a menu: Edit, Duplicate, Move, Name and colour, Measure it, Delete (with Undo). DXF dimensions stay read-only. | ✅ |
 | F-55 | **Use the measurement**: a red (conflict) line opened in the slid-up list offers "Use … and redraw"; an area side or diagonal redraws the whole area from its lengths, a lone line moves its end. Only from the expanded list, so a value is never overridden by accident; one Undo step; DXF dimensions stay read-only. | ✅ |
 | F-56 | **Settings screen**: grid, snap to grid, text and line size, tolerance (interior, exterior, custom) and decimal comma live on their own screen, opened from the menu; the menu keeps only actions on the plan. | ✅ |
+| F-57 | **Rooms and wall thickness**: Room and L-shaped room items; every building has a wall thickness (masonry presets 0,115–0,365 m, 0 = plain lines). Rooms put the walls outside the measured inside size, buildings inside their outline. Drawn as a wall band on the plan, in the PDF and as two loops in the DXF. | ✅ |
+| F-58 | **Doors**: hinged, double, double-acting, sliding, double sliding, pocket, folding, revolving, up-and-over, sectional, roller and plain opening, drawn the CAD way (jambs, leaf, swing arc); DIN 18101 widths. A door is a line by default; an optional leaf thickness draws it as a slab. Flip hinge side and swing side. | ✅ |
+| F-59 | **Door snapping**: a door added or moved near a building, shape or fence sits in its wall, turns with it, takes its thickness and cuts the opening; it stays inside the wall's ends. Off per door ("Snap to walls") for a door on its own. | ✅ Doors do not follow when the wall moves; no snap to DXF lines |
+| F-60 | **Furniture and fittings**: 25 household items (beds, sofa, tables, chairs, kitchen units, sanitary, radiator, stairs) with plan symbols. | ✅ |
+| F-61 | **Heights**: every item can hold a height (rooms 2,5 m, doors 2,01 m by default) for a later 3D view. | ✅ Typed only; no 3D view yet |
+| F-62 | **Tilted shots**: the keypad takes the tilt shown on the meter and saves the distance across or the height (slope × cos / sin), because the meter sends only the slope distance. | ✅ Tilt typed, not received |
+| F-63 | **3D view** (menu → 3D view): the sketch's walls stand to their height with door openings and lintels; items are blocks at their height in their plan colour; flat matte light, drag to orbit, pinch to zoom. SceneView 2.3 (Apache-2.0, Filament); meshes built in `:core:measure` around a local origin. | ✅ Sketch items only (no DXF lines yet); boxes, no furniture models |
 
 ### Out of scope (for now)
 
-AR measuring, cloud sync, 3D, rendering of hatches, editing arbitrary CAD entities, DWG import.
+AR measuring, cloud sync, editing in 3D, rendering of hatches, editing arbitrary CAD entities, DWG import.
 
 ## 5. Non-functional requirements
 
