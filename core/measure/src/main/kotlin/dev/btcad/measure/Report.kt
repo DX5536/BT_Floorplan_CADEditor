@@ -163,12 +163,15 @@ public data class Report(
             )
         }
 
+        /** A user-typed name or note in a ;-separated prompt row: a ';' or newline in it would shift every later column. */
+        private fun field(s: String): String = s.replace(';', ',').replace('\n', ' ')
+
         /** One prompt line per sketch item (F-44); width = diameter for round items. */
         private fun itemLines(st: SessionState, comma: Boolean): List<String> = st.items.map { i ->
             val (w, d) = st.itemSize(i.id)!!
             fun n(v: Double) = Format.metres(v, comma).removeSuffix(" m")
             val measured = st.slot(i.widthSlot)?.effectiveValue != null || i.depthSlot?.let { st.slot(it)?.effectiveValue } != null
-            listOf(i.label, OutdoorAssets.byId(i.asset)?.name ?: i.asset, n(i.center.x), n(i.center.y), n(w), n(d), n(i.rotationDeg).removeSuffix(",000").removeSuffix(".000"), if (measured) "measured" else "sketched")
+            listOf(field(i.label), OutdoorAssets.byId(i.asset)?.name ?: i.asset, n(i.center.x), n(i.center.y), n(w), n(d), n(i.rotationDeg).removeSuffix(",000").removeSuffix(".000"), if (measured) "measured" else "sketched")
                 .joinToString(";")
         }
 
@@ -197,16 +200,16 @@ public data class Report(
             appendLine("Units: metres, $sep. Fields below are separated by semicolons.")
             appendLine()
             appendLine("Distances (no;name;drawn;measured;delta;status;source):")
-            for (d in distances) appendLine(listOf(d.no, d.name, n(d.drawn), n(d.measured), d.delta, d.status.name, d.sources).joinToString(";"))
+            for (d in distances) appendLine(listOf(d.no, field(d.name), n(d.drawn), n(d.measured), d.delta, d.status.name, d.sources).joinToString(";"))
             if (areas.isNotEmpty()) {
                 appendLine()
                 appendLine("Areas (no;name;drawn m²;measured m²;lengths measured;squareness):")
-                for (a in areas) appendLine(listOf(a.no, a.name, n(a.drawnArea), n(a.measuredArea), a.progress, if (a.fits) a.squareness else "sides do not fit").joinToString(";"))
+                for (a in areas) appendLine(listOf(a.no, field(a.name), n(a.drawnArea), n(a.measuredArea), a.progress, if (a.fits) a.squareness else "sides do not fit").joinToString(";"))
             }
             if (manual.isNotEmpty()) {
                 appendLine()
                 appendLine("Other measured values, not on the plan (no;name;measured;source;note):")
-                for (m in manual) appendLine(listOf("M${m.no}", m.name, n(m.measured), m.sources, m.note).joinToString(";"))
+                for (m in manual) appendLine(listOf("M${m.no}", field(m.name), n(m.measured), m.sources, field(m.note)).joinToString(";"))
             }
             if (items.isNotEmpty()) {
                 appendLine()
@@ -216,7 +219,7 @@ public data class Report(
             if (photos.isNotEmpty()) {
                 appendLine()
                 appendLine("Photos, printed in this PDF under the same numbers (no;linked row;note):")
-                for (p in photos) appendLine(listOf("P${p.no}", p.slotNo?.toString().orEmpty(), p.note).joinToString(";"))
+                for (p in photos) appendLine(listOf("P${p.no}", p.slotNo?.toString().orEmpty(), field(p.note)).joinToString(";"))
             }
         }.trimEnd()
 

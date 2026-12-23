@@ -272,7 +272,8 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                         render, session, ui, viewport,
                         onTap = vm::onTap, onDragStart = vm::onDragStart, onDragMove = vm::onDragMove, onDragEnd = vm::onDragEnd, onDragCancel = vm::onDragCancel,
                         onLongPress = { w, r, at -> vm.onLongPress(w, r, at.x, at.y) },
-                        coveredTop = 64.dp, coveredBottom = 80.dp, // chips; mode rail (the sheet is outside this area)
+                        // chips; mode rail, plus the action row above it when shown (the sheet is outside this area)
+                        coveredTop = 64.dp, coveredBottom = if (hasModeActions(ui)) 140.dp else 80.dp,
                     )
                     val edge by androidx.compose.ui.platform.LocalContext.current.container.ble.edge.collectAsStateWithLifecycle()
                     DeviceChip(device, edge, Modifier.align(Alignment.TopStart).padding(10.dp), onClick = onOpenDevice)
@@ -347,8 +348,17 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
     ui.photoOpen?.let { id ->
         val p = session.photos.firstOrNull { it.id == id }
         val dir = vm.photoDir()
-        val base = remember(id, p?.marked) { if (p != null && dir != null) PhotoFiles.load(java.io.File(dir, p.shownFile)) else null }
-        if (p == null || dir == null || base == null) {
+        // decoded off the main thread: a 2048 px JPEG stalls a frame or more. null = still loading
+        var loaded by remember(id, p?.marked) { mutableStateOf<Result<android.graphics.Bitmap?>?>(null) }
+        LaunchedEffect(id, p?.marked) {
+            loaded = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { if (p != null && dir != null) PhotoFiles.load(java.io.File(dir, p.shownFile)) else null }
+            }
+        }
+        val base = loaded?.getOrNull()
+        if (loaded == null && p != null && dir != null) {
+            Unit // a few ms: nothing shown rather than a flash of a spinner
+        } else if (p == null || dir == null || base == null) {
             LaunchedEffect(id) { vm.closePhoto() }
         } else {
             val numbers = remember(session) { session.slotNumbers() }
@@ -471,20 +481,40 @@ private fun DeviceChip(state: ConnectionState, edge: dev.btcad.measure.device.Me
     }
 }
 
+/** Same conditions as [ModeActions] shows a button: the scale bar moves up out of their way. */
+private fun hasModeActions(ui: PlanUiState): Boolean = when (ui.mode) {
+    Mode.POLYGON -> ui.picked.isNotEmpty()
+    Mode.AUTO_CONNECT -> ui.picked.size >= 2
+    Mode.TWO_POINT -> ui.picked.size == 1 || ui.angleLockDeg != null
+    Mode.SELECT -> false
+}
+
+/** Buttons that float on the plan: filled like the mode rail, or they vanish on a Blueprint or dark canvas. */
+@Composable
+private fun CanvasButton(text: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    OutlinedButton(
+        onClick = onClick, modifier = Modifier.height(48.dp),
+        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = cs.surface, contentColor = cs.onSurface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, cs.outline),
+        elevation = androidx.compose.material3.ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
+    ) { Text(text) }
+}
+
 @Composable
 private fun ModeActions(ui: PlanUiState, vm: PlanViewModel, onTypeAngle: () -> Unit) {
     val n = ui.picked.size
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
         when (ui.mode) {
             Mode.POLYGON -> {
-                if (n > 0) OutlinedButton(onClick = vm::clearPicked) { Text("Clear") }
-                if (n >= 3) Button(onClick = vm::closePolygon) { Text("Close polygon ($n)") }
+                if (n > 0) CanvasButton("Clear", vm::clearPicked)
+                if (n >= 3) Button(onClick = vm::closePolygon, modifier = Modifier.height(48.dp)) { Text("Close polygon ($n)") }
             }
             Mode.AUTO_CONNECT -> if (n >= 2) {
-                OutlinedButton(onClick = { vm.autoConnect(AutoConnectMode.CHAIN) }) { Text("Chain") }
-                OutlinedButton(onClick = { vm.autoConnect(AutoConnectMode.LOOP) }) { Text("Loop") }
-                OutlinedButton(onClick = { vm.autoConnect(AutoConnectMode.ALL_PAIRS) }) { Text("All") }
-                OutlinedButton(onClick = { vm.autoConnect(AutoConnectMode.SPANNING_TREE) }) { Text("Tree") }
+                CanvasButton("Chain") { vm.autoConnect(AutoConnectMode.CHAIN) }
+                CanvasButton("Loop") { vm.autoConnect(AutoConnectMode.LOOP) }
+                CanvasButton("All") { vm.autoConnect(AutoConnectMode.ALL_PAIRS) }
+                CanvasButton("Tree") { vm.autoConnect(AutoConnectMode.SPANNING_TREE) }
             }
             Mode.TWO_POINT -> {
                 // F-42: lock the direction of the line, then the laser distance places its far end
@@ -499,9 +529,14 @@ private fun ModeActions(ui: PlanUiState, vm: PlanViewModel, onTypeAngle: () -> U
                         label = { Text(if (locked != null) "Locked$text" else "Lock$text") },
                         leadingIcon = { AnimatedIcon(if (locked != null) Lucide.Lock else Lucide.LockOpen, null, IconMotion.WIGGLE, lockTrigger, size = 18.dp) },
                         modifier = Modifier.height(48.dp),
+                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surface, labelColor = MaterialTheme.colorScheme.onSurface,
+                            iconColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        elevation = androidx.compose.material3.FilterChipDefaults.filterChipElevation(elevation = 3.dp),
                     )
                 }
-                if (n == 1) OutlinedButton(onClick = vm::clearPicked, modifier = Modifier.height(48.dp)) { Text("Cancel") }
+                if (n == 1) CanvasButton("Cancel", vm::clearPicked)
             }
             Mode.SELECT -> {}
         }

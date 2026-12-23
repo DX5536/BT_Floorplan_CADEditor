@@ -33,15 +33,17 @@ public class MeasurementSession(
     /** [record] = false folds the change into the last undo step (one drag = one step). */
     private fun update(record: Boolean = true, f: (SessionState) -> SessionState) {
         val old = _state.value
+        val new = f(old)
+        if (new == old) return // a no-op edit (sheet closed unchanged) must not cost an undo step
         if (record) {
             history.addLast(old)
             if (history.size > 200) history.removeFirst()
         }
-        _state.value = recompute(f(old))
+        _state.value = recompute(new)
     }
 
     public fun undo() {
-        history.removeLastOrNull()?.let { _state.value = it }
+        history.removeLastOrNull()?.let { _state.value = recompute(it) } // statuses follow today's tolerance, not the snapshot's
     }
 
     /** Drops everything, including undo history: used when another plan is opened. */
@@ -297,7 +299,7 @@ public class MeasurementSession(
             postSize = asset.postSize, postSpacing = asset.postSpacing,
         )
         val ids = listOfNotNull(w.id, d?.id)
-        update { st -> st.copy(slots = st.slots + listOfNotNull(w, d), items = st.items + item, queue = ids, activeSlotId = w.id) }
+        update { st -> st.copy(slots = st.slots + listOfNotNull(w, d), items = st.items + item, queue = ids + (st.queue - ids.toSet()), activeSlotId = w.id) }
         return item
     }
 
@@ -306,8 +308,8 @@ public class MeasurementSession(
         val old = st.items.firstOrNull { it.id == id } ?: return@update st
         val (w0, d0) = st.itemSize(id)!!
         val retyped = buildSet {
-            if (abs(width - w0) > 1e-9) add(old.widthSlot)
-            if (!old.round && abs(depth - d0) > 1e-9) old.depthSlot?.let(::add)
+            if (abs(width - w0) > RETYPED) add(old.widthSlot)
+            if (!old.round && abs(depth - d0) > RETYPED) old.depthSlot?.let(::add)
         }
         st.copy(
             items = st.items.map { if (it.id == id) it.copy(label = label.ifBlank { old.label }, width = width, depth = if (old.round) width else depth, rotationDeg = rotationDeg) else it },
@@ -386,7 +388,8 @@ public class MeasurementSession(
     /** Only the record: the files stay until the project is cleaned up, so undo can bring the photo back. */
     public fun removePhoto(id: String): Unit = update { st -> st.copy(photos = st.photos.filterNot { it.id == id }) }
 
-    public fun select(slotId: String?): Unit = update { it.copy(activeSlotId = slotId) }
+    // looking at a slot is not an edit: no undo step, or Undo after a delete only walks back taps
+    public fun select(slotId: String?): Unit = update(record = false) { it.copy(activeSlotId = slotId) }
 
     /** Guided measuring queue (F-30). */
     public fun startQueue(slotIds: List<String>): Unit = update { it.copy(queue = slotIds, activeSlotId = slotIds.firstOrNull()) }
@@ -484,7 +487,7 @@ public class MeasurementSession(
         if (rs.isEmpty()) return s.copy(status = SlotStatus.UNMEASURED, effectiveValue = null)
         val tol = tolerance.metres
         val spread = rs.maxOf { it.value } - rs.minOf { it.value }
-        val disagreeing = rs.size > 1 && spread > tol
+        val disagreeing = rs.size > 1 && spread > tol + EPS
         val value = when {
             !disagreeing -> rs.map { it.value }.average()
             s.conflictChoice == ConflictChoice.FIRST -> rs.first().value
@@ -496,10 +499,17 @@ public class MeasurementSession(
         val status = when {
             disagreeing && s.conflictChoice == null -> SlotStatus.CONFLICT
             reference.isNaN() -> SlotStatus.MEASURED
-            abs(value - reference) <= tol -> SlotStatus.OK
-            abs(value - reference) <= 3 * tol -> SlotStatus.WARN
+            abs(value - reference) <= tol + EPS -> SlotStatus.OK
+            abs(value - reference) <= 3 * tol + EPS -> SlotStatus.WARN
             else -> SlotStatus.CONFLICT
         }
         return s.copy(status = status, effectiveValue = value)
+    }
+
+    private companion object {
+        /** Float noise: 1.010 − 1.000 is 0.010000000000000009, which must still be inside a 10 mm tolerance. */
+        const val EPS = 1e-9
+        /** The item sheet shows sizes to the mm: a size within half a mm of the current one was not retyped. */
+        const val RETYPED = 5e-4
     }
 }

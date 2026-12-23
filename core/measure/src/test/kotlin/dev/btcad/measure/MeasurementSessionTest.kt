@@ -211,4 +211,49 @@ class MeasurementSessionTest {
         s.addPolygon(listOf(p(0.0, 0.0), p(4.0, 0.0), p(4.0, 3.0), p(0.0, 3.0)), withSides = true)
         assertEquals(1 + 1 + 3 + 1, s.state.value.slots.size)
     }
+
+    @Test fun `a reading exactly at tolerance is OK, whatever the float noise (F-08)`() {
+        val s = MeasurementSession(tolerance = Tolerance.custom(0.010))
+        s.addDistance(Vec2(0.0, 0.0), Vec2(1.0, 0.0), AxisLock.FREE)
+        s.onDeviceReading(laser(1.010)) // 1.010 - 1.000 = 0.010000000000000009
+        assertEquals(SlotStatus.OK, s.state.value.slots.single().status)
+    }
+
+    @Test fun `undo shows statuses for the current tolerance (F-37)`() {
+        val s = MeasurementSession(tolerance = Tolerance.custom(0.005))
+        val slot = s.addDistance(Vec2(0.0, 0.0), Vec2(1.0, 0.0), AxisLock.FREE)
+        s.onDeviceReading(laser(1.008))
+        s.addDistance(Vec2(0.0, 1.0), Vec2(1.0, 1.0), AxisLock.FREE) // an undo step after the reading
+        s.setTolerance(Tolerance.custom(0.050))
+        s.undo()
+        assertEquals(SlotStatus.OK, s.state.value.slot(slot.id)!!.status)
+    }
+
+    @Test fun `tapping slots does not use up undo steps`() {
+        val s = session()
+        val a = s.addDistance(p(0.0, 0.0), p(1.0, 0.0), AxisLock.FREE)
+        val b = s.addDistance(p(0.0, 1.0), p(1.0, 1.0), AxisLock.FREE)
+        s.select(a.id); s.select(b.id); s.select(a.id)
+        s.undo()
+        assertNull(s.state.value.slot(b.id))
+    }
+
+    @Test fun `closing the item sheet with the shown size keeps the readings (F-44)`() {
+        val s = session()
+        val item = s.addItem(OutdoorAssets.byId("shed")!!, p(0.0, 0.0))
+        s.onDeviceReading(laser(3.245f.toDouble())) // a float32 meter value: 3.24499988...
+        val (w, d) = s.state.value.itemSize(item.id)!!
+        s.updateItem(item.id, item.label, 3.245, d, 0.0) // the sheet sends back the size rounded to mm
+        assertEquals(1, s.state.value.readings.count { it.slotId == item.widthSlot })
+        assertEquals(w, s.state.value.itemSize(item.id)!!.first, 1e-6)
+    }
+
+    @Test fun `dropping an item keeps the guided queue going (F-30)`() {
+        val s = session()
+        val a = s.addDistance(p(0.0, 0.0), p(1.0, 0.0), AxisLock.FREE)
+        val b = s.addDistance(p(0.0, 1.0), p(1.0, 1.0), AxisLock.FREE)
+        s.startQueue(listOf(a.id, b.id))
+        val item = s.addItem(OutdoorAssets.byId("shed")!!, p(5.0, 5.0))
+        assertEquals(listOfNotNull(item.widthSlot, item.depthSlot, a.id, b.id), s.state.value.queue)
+    }
 }

@@ -70,6 +70,8 @@ public object ProjectCodec {
         null
     } catch (e: IndexOutOfBoundsException) {
         null
+    } catch (e: NullPointerException) { // a required field written as \0 (null)
+        null
     }
 
     private fun decodeOrThrow(text: String): Project? {

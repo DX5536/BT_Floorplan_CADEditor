@@ -114,4 +114,34 @@ class CadQuirksTest {
         assertTrue("\\U+2713" in String(out, Charsets.US_ASCII))
         assertEquals("1,000 ✓ Δ", DxfReader.read(out).entities.filterIsInstance<Text>().single().text)
     }
+
+    @Test fun `paper-space title block is not drawn into the plan (F-01, rule 5)`() {
+        val doc = DxfReader.read(dxf(entities(
+            "0 LINE 8 RAHMEN 67 1 10 0 20 0 11 0.297 21 0 " +
+                "0 LINE 8 GEBAEUDE 10 547900 20 5809800 11 547910 21 5809800",
+        )))
+        assertEquals(listOf("GEBAEUDE"), doc.entities.map { it.layer })
+        assertEquals(1, doc.unsupported["paper space"])
+    }
+
+    @Test fun `one stray CP1252 byte does not garble the UTF-8 rest, and a BOM is dropped`() {
+        val text = "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\nGEBÄUDE\n10\n0\n20\n0\n40\n1\n1\nm\u00B2\n0\nENDSEC\n0\nEOF\n"
+        val utf8 = text.toByteArray(Charsets.UTF_8)
+        val i = utf8.indexOfLast { it == 0xC2.toByte() } // make the m² line CP1252 (0xB2 alone)
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + utf8.copyOfRange(0, i) + utf8.copyOfRange(i + 1, utf8.size)
+        val t = DxfReader.read(bytes).entities.filterIsInstance<Text>().single()
+        assertEquals("GEBÄUDE", t.layer)
+        assertEquals("m²", t.text)
+    }
+
+    @Test fun `polyface mesh is skipped, mirrored legacy polyline is flipped`() {
+        val doc = DxfReader.read(dxf(entities(
+            "0 POLYLINE 8 DGM 70 64 0 VERTEX 10 5 20 5 70 192 0 VERTEX 10 0 20 0 70 128 0 SEQEND " +
+                "0 POLYLINE 8 WAND 230 -1 0 VERTEX 10 1 20 0 0 VERTEX 10 2 20 0 0 SEQEND",
+        )))
+        val pl = doc.entities.filterIsInstance<LwPolyline>().single()
+        assertEquals("WAND", pl.layer)
+        assertEquals(listOf(-1.0, -2.0), pl.points.map { it.x })
+        assertEquals(1, doc.unsupported["POLYLINE mesh"])
+    }
 }

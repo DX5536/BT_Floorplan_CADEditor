@@ -10,9 +10,10 @@ import java.nio.charset.Charset
 public class DxfPatchWriter(source: ByteArray) {
     private val text = DxfText.decode(source)
     private val nl = if ("\r\n" in text) "\r\n" else "\n"
-    private val lines = text.split(nl).toMutableList()
+    // the source's own line bytes, endings included: untouched lines are copied back byte for byte (N-07)
+    private val lines: List<ByteArray> = splitLines(source)
     private val tags = DxfReader.tokenize(text)
-    private val version = tags.zipWithNext().firstOrNull { (a, _) -> a.code == 9 && a.value == "\$ACADVER" }?.second?.value?.trim() ?: "AC1009"
+    private val version = headerValue("\$ACADVER") ?: "AC1009"
     private val modern = version > "AC1009"
     // Before AC1021 the file is in its code page; only non-ASCII bytes that are valid UTF-8 prove otherwise.
     private val wasUtf8 = version >= "AC1021" || (source.any { it < 0 } && isStrictUtf8(source))
@@ -21,29 +22,42 @@ public class DxfPatchWriter(source: ByteArray) {
         Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(b))
     }.isSuccess
 
-    private val existingLayers: Set<String> = tags.zipWithNext()
-        .filter { (a, b) -> a.code == 0 && a.value.trim() == "LAYER" && b.code != 0 }
-        .mapNotNull { (a, _) -> tags.drop(tags.indexOf(a) + 1).takeWhile { it.code != 0 }.firstOrNull { it.code == 2 }?.value?.trim() }
-        .toSet()
+    private fun headerValue(name: String): String? {
+        for (i in 0 until tags.size - 1) if (tags[i].code == 9 && tags[i].value == name) return tags[i + 1].value.trim()
+        return null
+    }
 
-    private var nextHandle: Long = tags.zipWithNext()
-        .firstOrNull { (a, _) -> a.code == 9 && a.value == "\$HANDSEED" }?.second?.value?.trim()?.toLongOrNull(16)
-        ?: (tags.filter { it.code == 5 }.mapNotNull { it.value.trim().toLongOrNull(16) }.maxOrNull() ?: 0L) + 1
+    /** First tag after [from] with [code], within the object that starts there (stops at the next code 0). */
+    private fun inObject(from: Int, code: Int): String? {
+        var j = from + 1
+        while (j < tags.size && tags[j].code != 0) { if (tags[j].code == code) return tags[j].value.trim(); j++ }
+        return null
+    }
+
+    private val existingLayers: Set<String> = buildSet {
+        for (i in tags.indices) if (tags[i].code == 0 && tags[i].value.trim() == "LAYER") inObject(i, 2)?.let(::add)
+    }
+
+    // a stale \$HANDSEED (some converters) would hand out handles already in use
+    private var nextHandle: Long = maxOf(
+        headerValue("\$HANDSEED")?.toLongOrNull(16) ?: 0L,
+        (tags.filter { it.code == 5 }.mapNotNull { it.value.trim().toLongOrNull(16) }.maxOrNull() ?: 0L) + 1,
+    )
 
     private val newLayers = ArrayList<List<Pair<Int, String>>>()
     private val newEntities = ArrayList<List<Pair<Int, String>>>()
 
     private val layerTableHandle: String? = run {
         val i = tags.indexOfFirst { it.code == 2 && it.value.trim() == "LAYER" }
-        if (i < 0) null else tags.drop(i).firstOrNull { it.code == 5 }?.value?.trim()
+        if (i < 0) null else tags.subList(i, tags.size).firstOrNull { it.code == 5 }?.value?.trim()
     }
-    private val modelSpaceOwner: String? = run {
-        val s = tags.indexOfFirst { it.code == 2 && it.value.trim() == "ENTITIES" }
-        if (s < 0) null else tags.drop(s).firstOrNull { it.code == 330 }?.value?.trim()
+    // the *Model_Space block record: the first 330 after ENTITIES can be a paper-space owner or the root dictionary
+    private val modelSpaceOwner: String? = tags.indices.firstNotNullOfOrNull { i ->
+        if (tags[i].code == 0 && tags[i].value.trim() == "BLOCK_RECORD" && inObject(i, 2).equals("*Model_Space", ignoreCase = true)) inObject(i, 5) else null
     }
     private val plotStyleOfLayer0: String? = run {
         val i = tags.indexOfFirst { it.code == 2 && it.value.trim() == "0" }
-        if (i < 0) null else tags.drop(i).takeWhile { it.code != 0 }.firstOrNull { it.code == 390 }?.value?.trim()
+        if (i < 0) null else inObject(i, 390)
     }
 
     private fun handle(): String = (nextHandle++).toString(16).uppercase()
@@ -100,29 +114,58 @@ public class DxfPatchWriter(source: ByteArray) {
 
     /** 0-based index of the code line of the first tag matching [pred] after tag index [from]. */
     private fun codeLineIndex(from: Int, pred: (Tag) -> Boolean): Int? =
-        tags.drop(from).firstOrNull(pred)?.let { it.line - 1 }
+        tags.subList(from, tags.size).firstOrNull(pred)?.let { it.line - 1 }
 
     public fun toBytes(): ByteArray {
-        val out = lines.toMutableList()
+        val out: MutableList<ByteArray> = lines.toMutableList()
         val inserts = ArrayList<Pair<Int, List<String>>>()
 
         val entitiesStart = tags.indexOfFirst { it.code == 2 && it.value.trim() == "ENTITIES" }
         require(entitiesStart >= 0) { "no ENTITIES section" }
-        inserts += codeLineIndex(entitiesStart) { it.code == 0 && it.value.trim() == "ENDSEC" }!! to render(newEntities)
+        inserts += (codeLineIndex(entitiesStart) { it.code == 0 && it.value.trim() == "ENDSEC" } ?: error("file is truncated: no ENDSEC after ENTITIES")) to render(newEntities)
 
         if (newLayers.isNotEmpty()) {
             val layerTable = tags.indexOfFirst { it.code == 2 && it.value.trim() == "LAYER" }
             require(layerTable >= 0) { "no LAYER table" }
-            inserts += codeLineIndex(layerTable) { it.code == 0 && it.value.trim() == "ENDTAB" }!! to render(newLayers)
+            inserts += (codeLineIndex(layerTable) { it.code == 0 && it.value.trim() == "ENDTAB" } ?: error("file is truncated: no ENDTAB after LAYER")) to render(newLayers)
         }
         // bottom-up so earlier indices stay valid
-        for ((idx, block) in inserts.sortedByDescending { it.first }) out.addAll(idx, block)
+        for ((idx, block) in inserts.sortedByDescending { it.first }) out.addAll(idx, block.map { encode(it + nl) })
 
         // $HANDSEED value line sits right after its code line; it is above every insertion point
-        tags.zipWithNext().firstOrNull { (a, _) -> a.code == 9 && a.value == "\$HANDSEED" }?.second?.let { seed ->
-            out[seed.line] = nextHandle.toString(16).uppercase()
+        for (i in 0 until tags.size - 1) if (tags[i].code == 9 && tags[i].value == "\$HANDSEED") {
+            val old = out[tags[i + 1].line]
+            out[tags[i + 1].line] = encode(nextHandle.toString(16).uppercase()) + old.copyOfRange(contentEnd(old), old.size)
+            break
         }
-        val joined = out.joinToString(nl)
-        return if (wasUtf8) joined.toByteArray(Charsets.UTF_8) else joined.toByteArray(Charset.forName("windows-1252"))
+        val total = java.io.ByteArrayOutputStream(out.sumOf { it.size })
+        out.forEach(total::write)
+        return total.toByteArray()
+    }
+
+    private fun encode(s: String): ByteArray = if (wasUtf8) s.toByteArray(Charsets.UTF_8) else s.toByteArray(Charset.forName("windows-1252"))
+
+    private companion object {
+        /** Lines split exactly like [DxfReader.tokenize] counts them (\r\n, \n or a lone \r), each keeping its ending. */
+        fun splitLines(b: ByteArray): List<ByteArray> {
+            val out = ArrayList<ByteArray>()
+            var start = 0
+            var i = 0
+            while (i < b.size) {
+                val c = b[i]
+                if (c == '\n'.code.toByte() || c == '\r'.code.toByte()) {
+                    val end = if (c == '\r'.code.toByte() && i + 1 < b.size && b[i + 1] == '\n'.code.toByte()) i + 2 else i + 1
+                    out += b.copyOfRange(start, end); start = end; i = end
+                } else i++
+            }
+            if (start < b.size) out += b.copyOfRange(start, b.size)
+            return out
+        }
+
+        fun contentEnd(line: ByteArray): Int {
+            var e = line.size
+            while (e > 0 && (line[e - 1] == '\n'.code.toByte() || line[e - 1] == '\r'.code.toByte())) e--
+            return e
+        }
     }
 }

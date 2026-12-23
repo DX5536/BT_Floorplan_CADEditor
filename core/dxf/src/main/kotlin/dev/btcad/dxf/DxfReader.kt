@@ -14,14 +14,34 @@ public data class Tag(val code: Int, val value: String, val line: Int)
 public object DxfText {
     private val unicodeEscape = Regex("""\\U\+([0-9A-Fa-f]{4})""")
 
-    /** Decode bytes: strict UTF-8 first (R2007+ and ezdxf files), else Windows-1252. */
-    public fun decode(bytes: ByteArray): String = try {
+    /**
+     * Decode bytes: strict UTF-8 (R2007+ and ezdxf files); where that fails, per line (DXF_SPEC §1), so one stray
+     * Windows-1252 byte does not turn every umlaut of a UTF-8 file into mojibake. A leading BOM is dropped.
+     */
+    public fun decode(bytes: ByteArray): String = (strictUtf8(bytes) ?: perLine(bytes)).removePrefix("\uFEFF")
+
+    private fun strictUtf8(b: ByteArray): String? = try {
         Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes)).toString()
+            .decode(ByteBuffer.wrap(b)).toString()
     } catch (_: CharacterCodingException) {
-        String(bytes, Charset.forName("windows-1252"))
+        null
+    }
+
+    private fun perLine(bytes: ByteArray): String {
+        val cp1252 = Charset.forName("windows-1252")
+        val sb = StringBuilder(bytes.size)
+        var start = 0
+        while (start <= bytes.size) {
+            var end = start
+            while (end < bytes.size && bytes[end] != '\n'.code.toByte()) end++
+            val line = bytes.copyOfRange(start, end)
+            sb.append(strictUtf8(line) ?: String(line, cp1252))
+            if (end < bytes.size) sb.append('\n')
+            start = end + 1
+        }
+        return sb.toString()
     }
 
     public fun unescape(s: String): String =
@@ -154,6 +174,8 @@ public object DxfReader {
         while (k < objs.size) {
             val o = objs[k]
             val type = o[0].value
+            // paper space (title block, frame): sits near 0,0 and would wreck a UTM plan's local origin (rule 5)
+            if (o.int(67) == 1) { if (countUnsupported) unsupported.merge("paper space", 1, Int::plus); k++; continue }
             val handle = o.str(5)
             val layer = o.str(8) ?: "0"
             val color = o.int(62) ?: 256
@@ -176,12 +198,16 @@ public object DxfReader {
                     // legacy 2D polyline: VERTEX objects follow until SEQEND
                     val pts = ArrayList<Vec2>()
                     val bulges = ArrayList<Double>()
+                    val flags = o.int(70) ?: 0
                     while (k + 1 < objs.size && objs[k + 1][0].value == "VERTEX") {
                         val v = objs[++k]
-                        pts += v.vec(10); bulges += v.dbl(42) ?: 0.0
+                        // polyface face records (flag 128) are indices at (0,0,0), not points
+                        if (((v.int(70) ?: 0) and 128) != 0 && ((v.int(70) ?: 0) and 64) == 0) continue
+                        pts += v.vec(10).ocs(); bulges += (v.dbl(42) ?: 0.0).let { if (flip) -it else it }
                     }
                     if (k + 1 < objs.size && objs[k + 1][0].value == "SEQEND") k++
-                    LwPolyline(handle, layer, color, pts, bulges, ((o.int(70) ?: 0) and 1) == 1)
+                    // 3D meshes (16) and polyface meshes (64): terrain surfaces, not plan lines
+                    if ((flags and (16 or 64)) != 0) { if (countUnsupported) unsupported.merge("POLYLINE mesh", 1, Int::plus); null } else LwPolyline(handle, layer, color, pts, bulges, (flags and 1) == 1)
                 }
                 "SPLINE" -> {
                     // WCS coordinates (no OCS); codes repeat: 40 knots, 41 weights, 10/20 control, 11/21 fit points

@@ -74,11 +74,17 @@ public object ManualInput {
 }
 
 public object Format {
+    // + 0.0 turns the -0.0 that rounding a tiny negative gives into 0.0, so it never prints as "-0,000"
     public fun metres(v: Double, decimalComma: Boolean = true, decimals: Int = 3): String =
-        "%.${decimals}f".format(java.util.Locale.ROOT, v).sep(decimalComma) + " m"
+        "%.${decimals}f".format(java.util.Locale.ROOT, round(v, decimals) + 0.0).sep(decimalComma) + " m"
 
-    public fun delta(v: Double, decimalComma: Boolean = true): String =
-        (if (v < 0) "−" else "+") + "%.3f".format(java.util.Locale.ROOT, abs(v)).sep(decimalComma)
+    /** The sign follows the rounded value: −0.0004 m prints as +0,000, not −0,000. */
+    public fun delta(v: Double, decimalComma: Boolean = true): String {
+        val mm = round(v, 3)
+        return (if (mm < 0) "−" else "+") + "%.3f".format(java.util.Locale.ROOT, abs(mm)).sep(decimalComma)
+    }
+
+    private fun round(v: Double, decimals: Int): Double = if (!v.isFinite()) v else java.math.BigDecimal(v).setScale(decimals, java.math.RoundingMode.HALF_UP).toDouble()
 
     public fun area(v: Double, decimalComma: Boolean = true): String =
         "%.2f".format(java.util.Locale.ROOT, v).sep(decimalComma) + " m²"

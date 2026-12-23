@@ -29,6 +29,9 @@ import dev.btcad.measure.itemCorners
 import dev.btcad.measure.itemSize
 import dev.btcad.measure.SlotStatus
 import dev.btcad.measure.Tolerance
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,7 +117,8 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     val demoMode = container.demoMode
 
     private var warnedNoUnit = false
-    private var baseShapes: List<dev.btcad.geometry.Shape> = emptyList()
+    /** The drawing's snap index, built once per plan off the main thread; own lines are indexed on top of it. */
+    private var baseSnap: SnapEngine? = null
     private var snapFor: Pair<SessionState?, SnapEngine?> = null to null
 
     /** Snaps to the drawing and to what was sketched or measured on it; rebuilt only when the session changed. */
@@ -124,7 +128,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
             if (snapFor.first !== st) {
                 val own = st.slots.filter { it.points.size >= 2 }.map { dev.btcad.geometry.Shape("slot:${it.id}", it.points, it.kind == SlotKind.POLYGON) } +
                     st.items.mapNotNull { i -> st.itemCorners(i.id)?.let { dev.btcad.geometry.Shape("item:${i.id}", it, true) } }
-                snapFor = st to SnapEngine(baseShapes + own)
+                snapFor = st to SnapEngine(own, baseSnap)
             }
             return snapFor.second
         }
@@ -141,7 +145,8 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun saveView() = _ui.value.let { u ->
         viewPrefs.edit().putString("theme", u.theme.name).putString("grid", u.grid?.name).putBoolean("snapToGrid", u.snapToGrid)
-            .putBoolean("northUp", u.northUp).putFloat("textScale", u.textScale).putFloat("lineScale", u.lineScale).apply()
+            .putBoolean("northUp", u.northUp).putFloat("textScale", u.textScale).putFloat("lineScale", u.lineScale)
+            .putBoolean("decimalComma", u.decimalComma).apply()
     }
 
     init {
@@ -153,6 +158,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
                 northUp = viewPrefs.getBoolean("northUp", false),
                 textScale = viewPrefs.getFloat("textScale", 1f),
                 lineScale = viewPrefs.getFloat("lineScale", 1f),
+                decimalComma = viewPrefs.getBoolean("decimalComma", u.decimalComma),
             )
         }
         viewModelScope.launch {
@@ -213,6 +219,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun load(resumed: Boolean = false, read: () -> Pair<String, ByteArray>) {
+        val prevKey = projectKey.value // a failed open leaves the old plan on screen: it must keep saving
         projectKey.value = null
         _ui.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
@@ -224,10 +231,14 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
                     val doc = DxfReader.read(bytes)
                     Triple(RenderModel.build(doc), DimensionDetector.detect(doc), doc)
                 }
+                val base = withContext(Dispatchers.Default) {
+                    // dimension lines are annotation, not geometry: do not snap to them
+                    val dimHandles = dims.flatMapTo(HashSet()) { it.sourceHandles }
+                    SnapEngine(render.shapes.filterNot { it.id in dimHandles })
+                }
                 sourceBytes = bytes
                 unitScale = doc.unitScale
-                // dimension lines are annotation, not geometry: do not snap to them
-                baseShapes = render.shapes.filterNot { s -> dims.any { d -> s.id in d.sourceHandles } }
+                baseSnap = base
                 snapFor = null to null
                 session.reset() // a new plan starts a new session; slots of the old plan are in other coordinates
                 if (saved != null) session.restore(saved.state, saved.tolerance) else session.importDimensions(dims)
@@ -254,11 +265,18 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
                 ))
             } catch (e: DxfParseException) {
                 if (resumed) withContext(Dispatchers.IO) { container.projects.forgetLast() }
-                _ui.update { it.copy(loading = false, error = "Not a readable DXF: ${e.message}") }
+                failed(prevKey, "Not a readable DXF: ${e.message}")
             } catch (e: Exception) {
-                _ui.update { it.copy(loading = false, error = e.message ?: e.toString()) }
+                failed(prevKey, e.message ?: e.toString())
             }
         }
+    }
+
+    private fun failed(prevKey: String?, msg: String) {
+        projectKey.value = prevKey
+        _ui.update { it.copy(loading = false, error = msg) }
+        // with a plan still on screen the empty-state error text is hidden
+        if (_ui.value.render != null) _effects.trySend(PlanEffect.Message(msg))
     }
 
     /** F-43: an empty plan in metres to sketch the site on, refined with the meter later. */
@@ -475,17 +493,10 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun preview(first: Vec2, cursor: Vec2, radius: Double): Preview {
         _ui.value.angleLockDeg?.let { return Preview(first, dev.btcad.geometry.projectOnRay(first, it, cursor), null, AxisLock.FREE) }
-        val pv = snap?.preview(first, cursor, radius, axisTolDeg = 3.0, refDirections = nearbyEdgeDirections(first, radius * 4))
+        val pv = snap?.preview(first, cursor, radius, axisTolDeg = 3.0, refDirections = snap?.edgeDirectionsNear(first, radius * 4).orEmpty())
             ?: Preview(first, cursor, null, AxisLock.FREE)
         return if (pv.snap == null && pv.lock == AxisLock.FREE) pv.copy(end = onGrid(pv.end, radius)) else pv
     }
-
-    private fun nearbyEdgeDirections(p: Vec2, r: Double): List<Vec2> = _ui.value.render?.shapes.orEmpty()
-        .asSequence()
-        .flatMap { s -> s.points.zipWithNext().map { (a, b) -> Segment(a, b) } }
-        .filter { it.length > 0.05 && it.nearestPoint(p).distanceTo(p) <= r }
-        .map { it.direction }
-        .take(4).toList()
 
     private fun createDistance(p: Preview) {
         // sketch plans and angle-locked lines: the far end is placed by the measurement (F-42/F-43)
@@ -642,7 +653,10 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         session.setTolerance(t)
         _ui.update { it.copy(tolerance = t) }
     }
-    fun toggleDecimalComma() = _ui.update { it.copy(decimalComma = !it.decimalComma) }
+    fun toggleDecimalComma() {
+        _ui.update { it.copy(decimalComma = !it.decimalComma) }
+        saveView()
+    }
     /** Renames a surface (area) or an item from the layers sheet. */
     fun renameObject(id: String, name: String) {
         val st = session.state.value
@@ -672,8 +686,10 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         return androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", f)
     }
 
-    fun onCameraResult(saved: Boolean) {
-        val f = photoDir()?.let { java.io.File(it, "camera.jpg") } ?: return
+    fun onCameraResult(saved: Boolean) = viewModelScope.launch {
+        // after a process death the result arrives before the plan has reloaded: wait for its key
+        val key = withTimeoutOrNull(60_000) { projectKey.filterNotNull().first() } ?: return@launch
+        val f = java.io.File(container.projects.photoDir(key), "camera.jpg")
         if (saved) addPhoto { f.inputStream() } else f.delete()
     }
 
@@ -740,8 +756,11 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         val comma = _ui.value.decimalComma
         val ui = _ui.value
         val meter = (container.deviceState.value as? ConnectionState.Ready)?.name
-        val (dxf, csv) = withContext(Dispatchers.Default) {
-            Exporter.dxf(src, st, comma, unitScale) to Exporter.csv(st, comma)
+        val (dxf, csv) = try {
+            withContext(Dispatchers.Default) { Exporter.dxf(src, st, comma, unitScale) to Exporter.csv(st, comma) }
+        } catch (e: Exception) { // e.g. a truncated source DXF: say why instead of crashing
+            _effects.trySend(PlanEffect.Message("Export failed: ${e.message ?: e}"))
+            return@launch
         }
         val pdf = withContext(Dispatchers.Default) {
             val report = Report.build(st, ui.fileName ?: "plan.dxf", ui.tolerance, meter, comma)

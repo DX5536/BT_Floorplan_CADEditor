@@ -97,8 +97,8 @@ class BleLaserDevice(
     private val _remoteKeys = MutableStateFlow(false)
     /** The connected meter takes key presses from the app ([pressKey]). */
     val remoteKeys: StateFlow<Boolean> = _remoteKeys.asStateFlow()
-    private val _keepAwake = MutableStateFlow(false)
-    // shortcut: not persisted, off after an app restart; move to DataStore if users want it always on
+    private val _keepAwake = MutableStateFlow(true) // on by default: a meter that switches itself off mid-survey costs more than the beeps
+    // shortcut: not persisted, back on after an app restart even if switched off; move to DataStore if users want it to stay off
     val keepAwake: StateFlow<Boolean> = _keepAwake.asStateFlow()
     fun setKeepAwake(on: Boolean) { _keepAwake.value = on }
     private val _edge = MutableStateFlow<MeterEdge?>(null)
@@ -119,8 +119,7 @@ class BleLaserDevice(
     private var flushJob: Job? = null
     private var awakeJob: Job? = null
     private var edgeJob: Job? = null
-    /** Set while the edge check takes its own shots: the next reading goes here, not to the sketch. */
-    private var probe: CompletableDeferred<DeviceReading>? = null
+    private val router = ProbeRouter(checking = { _checkingEdge.value })
     private var scanStopJob: Job? = null
     private var scanning = false
     private var lastBattery: Int? = null
@@ -219,7 +218,7 @@ class BleLaserDevice(
         flushJob?.cancel()
         awakeJob?.cancel()
         edgeJob?.cancel()
-        probe = null
+        router.clear()
         _edge.value = null
         _checkingEdge.value = false
         _remoteKeys.value = false
@@ -249,6 +248,7 @@ class BleLaserDevice(
 
     /** Remote shot (F-07). Only profiles with a known trigger command support it. */
     override suspend fun trigger(): Boolean = withContext(gattThread) {
+        if (_checkingEdge.value) return@withContext false // the shot would be taken as a check shot
         val p = profile ?: return@withContext false
         val cmd = p.triggerCommand ?: return@withContext false
         p.armCommand?.let { if (!writeNow(it)) return@withContext false; delay(ARM_DELAY_MS) }
@@ -257,7 +257,7 @@ class BleLaserDevice(
 
     /** A key on the meter, pressed from the app (ZB-08: reference edge, unit, mode, clear, off). */
     suspend fun pressKey(key: Int, long: Boolean = false): Boolean {
-        if (!_remoteKeys.value || !send(ZbKey.press(key, long))) return false
+        if (_checkingEdge.value || !_remoteKeys.value || !send(ZbKey.press(key, long))) return false
         if (key == ZbKey.REFERENCE && !long) _edge.value = _edge.value?.other
         return true
     }
@@ -274,7 +274,7 @@ class BleLaserDevice(
             try {
                 _edge.value = detectEdge()
             } finally {
-                probe = null
+                router.clear()
                 _checkingEdge.value = false
             }
         }
@@ -294,11 +294,10 @@ class BleLaserDevice(
     private suspend fun privateShot(): DeviceReading? {
         val p = profile ?: return null
         val cmd = p.triggerCommand ?: return null
-        val d = CompletableDeferred<DeviceReading>()
-        probe = d
+        val d = router.expect()
         p.armCommand?.let { if (!writeNow(it)) return null; delay(ARM_DELAY_MS) }
         if (!writeNow(cmd)) return null
-        return withTimeoutOrNull(3_000) { d.await() }.also { probe = null }
+        return withTimeoutOrNull(3_000) { d.await() }.also { if (it == null) router.timedOut() else router.clear() }
     }
 
     /** Send arbitrary bytes (Learn device screen, e.g. the AA-framed commands from BLE_PROTOCOL.md). */
@@ -390,7 +389,8 @@ class BleLaserDevice(
             }
         }
         flushJob?.cancel()
-        flushJob = scope.launch {
+        // binary meters send one frame per notification and never use the assemblers: no 20 Hz wake-ups for them
+        if (p?.parser == null) flushJob = scope.launch {
             while (isActive) {
                 delay(50)
                 val now = SystemClock.elapsedRealtime()
@@ -423,7 +423,7 @@ class BleLaserDevice(
         _raw.tryEmit(bytes)
         // binary meters: one notification = one frame (N-06: the reading log persists what handleFrame emits)
         profile?.parser?.let { binary ->
-            binary.parse(bytes)?.let { r -> probe?.let { probe = null; it.complete(r) } ?: _readings.tryEmit(r) }
+            binary.parse(bytes)?.let { r -> if (router.route(r)) _readings.tryEmit(r) else android.util.Log.i("BleLaserDevice", "check shot kept out of the log") }
             return
         }
         assemblers.getOrPut(c) { FrameAssembler() }.feed(bytes, SystemClock.elapsedRealtime()).forEach(::handleFrame)

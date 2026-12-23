@@ -19,6 +19,7 @@ import dev.btcad.app.device.DeviceScreen
 import dev.btcad.app.plan.PlanScreen
 import dev.btcad.app.plan.PlanViewModel
 import dev.btcad.app.ui.BtCadTheme
+import kotlinx.coroutines.launch
 
 /** singleTask (manifest): one activity, one session, one reading collector. */
 class MainActivity : ComponentActivity() {
@@ -42,6 +43,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        // leaving the app (not a rotation): let the meter go, or it beeps every 30 s in the bag and reconnects forever
+        if (isFinishing) container.appScope.launch { container.ble.disconnect() }
+        super.onDestroy()
     }
 
     /**

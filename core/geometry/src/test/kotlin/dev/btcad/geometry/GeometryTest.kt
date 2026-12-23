@@ -69,4 +69,13 @@ class GeometryTest {
     @Test fun `heron with sqrt`() {
         assertEquals(sqrt(3.0) / 4, Polygon.heron(1.0, 1.0, 1.0), eps)
     }
+
+    @Test fun `area of an L-shape subtracts the fan triangle outside the shape`() {
+        // 2x2 minus 1x1 = 3, corners (2,0),(2,1),(1,1),(1,2),(0,2),(0,0); triangle (2,0),(1,1),(1,2) is concave
+        val p = listOf(Vec2(2.0, 0.0), Vec2(2.0, 1.0), Vec2(1.0, 1.0), Vec2(1.0, 2.0), Vec2(0.0, 2.0), Vec2(0.0, 0.0))
+        val sides = p.indices.map { p[it].distanceTo(p[(it + 1) % p.size]) }
+        val diags = (2 until p.size - 1).map { p[0].distanceTo(p[it]) }
+        val turns = (1 until p.size - 1).map { k -> if ((p[k] - p[0]).cross(p[k + 1] - p[0]) >= 0) 1 else -1 }
+        assertEquals(3.0, Polygon.areaFromFan(sides, diags, turns), 1e-9)
+    }
 }

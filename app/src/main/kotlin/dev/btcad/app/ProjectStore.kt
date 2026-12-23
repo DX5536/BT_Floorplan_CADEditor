@@ -19,7 +19,14 @@ class ProjectStore(private val dir: File) {
     fun keyOf(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).take(12).joinToString("") { "%02x".format(it) }
 
-    fun load(key: String): Project? = read(File(dir, "$key.btcad"))?.let(ProjectCodec::decode)?.takeIf { it.sourceHash == key }
+    fun load(key: String): Project? {
+        val f = File(dir, "$key.btcad")
+        val text = read(f) ?: return null
+        val p = ProjectCodec.decode(text)
+        // unreadable (newer format, damage): keep the bytes aside, or the next autosave writes an empty session over them
+        if (p == null) f.renameTo(File(dir, "$key.btcad.bad-${System.currentTimeMillis()}"))
+        return p?.takeIf { it.sourceHash == key }
+    }
 
     fun save(p: Project) = write(File(dir, "${p.sourceHash}.btcad"), ProjectCodec.encode(p).toByteArray())
 

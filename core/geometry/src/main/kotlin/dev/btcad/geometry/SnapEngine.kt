@@ -31,9 +31,10 @@ public data class Preview(val start: Vec2, val end: Vec2, val snap: Snap?, val l
 
 /**
  * Finds snap points near a world position. Segments live in a uniform grid; intersections are computed
- * lazily per query, so building the index is O(n).
+ * lazily per query, so building the index is O(n). [base] is a second, long-lived index (the DXF drawing):
+ * queries see both, so a small engine over the user's own lines can be rebuilt on every edit cheaply.
  */
-public class SnapEngine(shapes: List<Shape>) {
+public class SnapEngine(shapes: List<Shape>, private val base: SnapEngine? = null) {
     private class Seg(val shapeId: String, val i: Int, val next: Int, val s: Segment)
 
     private val segs = ArrayList<Seg>()
@@ -64,13 +65,24 @@ public class SnapEngine(shapes: List<Shape>) {
 
     private fun nearbySegments(p: Vec2, r: Double): List<Seg> {
         val out = LinkedHashSet<Int>()
-        forCells(Box(p.x - r, p.y - r, p.x + r, p.y + r)) { grid[it]?.let(out::addAll) }
-        return out.map { segs[it] }
+        if (segs.isNotEmpty()) forCells(Box(p.x - r, p.y - r, p.x + r, p.y + r)) { grid[it]?.let(out::addAll) }
+        val own = out.map { segs[it] }
+        return base?.let { own + it.nearbySegments(p, r) } ?: own
     }
+
+    private fun allCenters(): List<Pair<String, Vec2>> = base?.let { centers + it.allCenters() } ?: centers
+
+    /** Directions of up to [max] edges within [r] of [p], for parallel/perpendicular locks. */
+    public fun edgeDirectionsNear(p: Vec2, r: Double, max: Int = 4): List<Vec2> = nearbySegments(p, r).asSequence()
+        .map { it.s }
+        .filter { it.length > 0.05 && it.nearestPoint(p).distanceTo(p) <= r }
+        .map { it.direction }
+        .take(max).toList()
 
     public fun snap(p: Vec2, radius: Double): Snap? {
         val cands = ArrayList<Snap>()
-        val near = nearbySegments(p, radius)
+        // only segments within reach: a huge grid cell (outlier entity) must not make the pair test O(all²)
+        val near = nearbySegments(p, radius).filter { it.s.nearestPoint(p).distanceTo(p) <= radius }
         for (sg in near) {
             cands += Snap(sg.s.a, SnapKind.ENDPOINT, sg.shapeId, sg.i)
             cands += Snap(sg.s.b, SnapKind.ENDPOINT, sg.shapeId, sg.next)
@@ -82,7 +94,7 @@ public class SnapEngine(shapes: List<Shape>) {
             if (a.shapeId == b.shapeId) continue // adjacent segments meet at vertices already
             a.s.intersect(b.s)?.let { cands += Snap(it, SnapKind.INTERSECTION, a.shapeId, otherShapeId = b.shapeId) }
         }
-        for ((id, c) in centers) cands += Snap(c, SnapKind.CENTER, id)
+        for ((id, c) in allCenters()) cands += Snap(c, SnapKind.CENTER, id)
         return cands
             .filter { it.point.distanceTo(p) <= radius }
             .minWithOrNull(compareBy<Snap> { it.kind.ordinal }.thenBy { it.point.distanceTo(p) })

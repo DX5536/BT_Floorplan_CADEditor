@@ -48,7 +48,9 @@ public data class AreaCheck(
                 val a = spokes[k - 1]; val b = sides[k]; val c = spokes[k]
                 a != null && b != null && c != null && (a + b < c || a + c < b || b + c < a)
             }
-            val area = if (missing == 0 && !doesNotFit) Polygon.areaFromFan(sides.map { it!! }, diagonals.map { it!! }) else null
+            // fan triangle (0, k, k+1) signs from the drawn shape, so L-shapes subtract the outside triangle
+            val turns = (1 until n - 1).map { k -> if ((p[k] - p[0]).cross(p[k + 1] - p[0]) >= 0) 1 else -1 }
+            val area = if (missing == 0 && !doesNotFit) Polygon.areaFromFan(sides.map { it!! }, diagonals.map { it!! }, turns) else null
 
             var outOfSquare: Double? = null
             var angleDelta: Double? = null

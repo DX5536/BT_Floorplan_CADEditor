@@ -69,4 +69,13 @@ class SnapEngineTest {
         val c = engine.preview(first, p(30.0, 25.0), radius = 0.3, axisTolDeg = 4.0)
         assertEquals(AxisLock.FREE, c.lock)
     }
+
+    @Test fun `own lines on top of the drawing index snap to where they cross it`() {
+        val drawing = SnapEngine(listOf(Shape("wall", listOf(Vec2(0.0, 0.0), Vec2(10.0, 0.0)), false)))
+        val own = SnapEngine(listOf(Shape("slot:S1", listOf(Vec2(5.0, -5.0), Vec2(5.0, 5.0)), false)), base = drawing)
+        val s = own.snap(Vec2(5.1, 0.1), radius = 0.5)!!
+        assertEquals(SnapKind.INTERSECTION, s.kind)
+        assertEquals(Vec2(5.0, 0.0), s.point)
+        assertEquals(2, own.edgeDirectionsNear(Vec2(5.0, 0.0), 0.5).size)
+    }
 }

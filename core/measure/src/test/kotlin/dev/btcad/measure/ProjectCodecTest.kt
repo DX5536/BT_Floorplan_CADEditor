@@ -73,4 +73,15 @@ class ProjectCodecTest {
         s.undo()
         assertEquals(before, s.state.value)
     }
+
+    @Test fun `tiny deltas never print as minus zero`() {
+        assertEquals("+0,000", Format.delta(-0.0004))
+        assertEquals("0,000 m", Format.metres(-0.0004))
+        assertEquals("−0,001", Format.delta(-0.0006))
+    }
+
+    @Test fun `a required field written as null gives null, not a crash`() {
+        val text = ProjectCodec.encode(Project("Haus.dxf", "abc", Tolerance.custom(0.005), SessionState()))
+        assertNull(ProjectCodec.decode(text.replace("\tabc\t", "\t\\0\t")))
+    }
 }

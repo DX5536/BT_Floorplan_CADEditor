@@ -107,15 +107,16 @@ public object Polygon {
      * Area of a convex-ish polygon from measured lengths: [sides] s0..s(n-1) where s_i joins vertex i to i+1,
      * and [diagonalsFromFirst] d_2..d_(n-2) from vertex 0 to vertex k. Fan triangulation from vertex 0.
      */
-    public fun areaFromFan(sides: List<Double>, diagonalsFromFirst: List<Double>): Double {
+    public fun areaFromFan(sides: List<Double>, diagonalsFromFirst: List<Double>, turns: List<Int>? = null): Double {
         val n = sides.size
         require(n >= 3) { "need at least 3 sides" }
         require(diagonalsFromFirst.size == diagonalsNeeded(n)) { "need ${diagonalsNeeded(n)} diagonals" }
         // spokes[k] = length from vertex 0 to vertex k, k = 1..n-1
         val spokes = listOf(sides[0]) + diagonalsFromFirst + listOf(sides[n - 1])
         var area = 0.0
-        for (k in 1 until n - 1) area += heron(spokes[k - 1], sides[k], spokes[k])
-        return area
+        // [turns]: sign of each fan triangle in the drawn shape; a concave corner's triangle lies outside and subtracts
+        for (k in 1 until n - 1) area += (turns?.get(k - 1) ?: 1) * heron(spokes[k - 1], sides[k], spokes[k])
+        return kotlin.math.abs(area)
     }
 }
 

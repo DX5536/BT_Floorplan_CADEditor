@@ -80,4 +80,11 @@ class PhotoTest {
         assertTrue("1;2-point distance;4,000;4,012;+0,012;WARN;manual" in prompt, prompt)
         assertTrue("P1;1;Pipe box" in prompt, prompt)
     }
+
+    @Test fun `a semicolon in a note does not shift the prompt's columns`() {
+        val (s, d) = session()
+        s.updatePhoto(s.addPhoto(slotId = d.id).id, note = "Wand; Nord\nlinks", slotId = d.id, marked = false)
+        val prompt = Report.build(s.state.value, "Haus.dxf", Tolerance.custom(0.005), null, decimalComma = true, zone = java.time.ZoneOffset.UTC).aiPrompt
+        assertTrue("P1;1;Wand, Nord links" in prompt, prompt)
+    }
 }
