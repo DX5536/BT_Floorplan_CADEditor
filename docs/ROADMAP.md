@@ -79,4 +79,7 @@ Every milestone runs the project loop (see [CLAUDE.md](../CLAUDE.md#workflow)): 
 - [x] Item heights stored (F-61); tilted shots typed in the keypad (F-62)
 - [x] Item colours lifted to 3:1 on Blueprint and dark canvases
 - [x] 3D view on SceneView 2.3, flat light, plan colours (F-63)
-- [ ] Next: CC0 furniture/door models in 3D; DXF lines in 3D; windows; doors follow their wall; snap doors to DXF lines; cross-laser helpers (level-line heights, stake-out)
+- [x] CC0 furniture models in 3D (Kenney Furniture Kit); doors as closed leaves (F-63)
+- [x] Custom item colour: wheel, hex or R, G, B (F-47)
+- [x] Select, draw and measure lines in the 3D view (F-64)
+- [ ] Next: DXF drawing lines in 3D (only measurable lines show now); heights as measurable lines; DXF lines in 3D; windows; doors follow their wall; snap doors to DXF lines; cross-laser helpers (level-line heights, stake-out)

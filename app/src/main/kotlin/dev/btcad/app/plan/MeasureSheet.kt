@@ -213,7 +213,7 @@ private fun LastResult(s: MeasurementSlot, name: String, comma: Boolean, onMeasu
 private fun ActiveSlotHeader(active: MeasurementSlot?, session: SessionState, comma: Boolean, tolerance: Double, onMeasureArea: (List<String>) -> Unit, onStyleArea: (String) -> Unit) {
     val palette = LocalPalette.current
     if (active == null) {
-        Text("Tap a dimension on the plan, or draw a line in 2-Point mode", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(vertical = 12.dp))
+        Text("Tap a line, or draw one in 2-Point", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(vertical = 12.dp))
         return
     }
     if (active.kind == SlotKind.POLYGON) {

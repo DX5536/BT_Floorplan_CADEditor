@@ -78,7 +78,7 @@ fun SettingsScreen(vm: PlanViewModel, onBack: () -> Unit) {
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Labels and lines on the plan only, not the DXF or the export.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Text("Plan view only, not the DXF or export.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 TextButton(onClick = { vm.setDrawingScale(1f, 1f) }, enabled = ui.textScale != 1f || ui.lineScale != 1f) { Text("Reset") }
             }
 

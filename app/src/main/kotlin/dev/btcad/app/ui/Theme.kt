@@ -17,6 +17,17 @@ import androidx.compose.ui.text.font.FontWeight
 import dev.btcad.app.R
 import dev.btcad.measure.SlotStatus
 
+/** [c] moved toward white (dark [bg]) or black (light [bg]) until it has 3:1 against [bg] (WCAG 1.4.11). */
+fun readable(c: Color, bg: Color): Color {
+    val l = bg.luminance()
+    val to = if (l < 0.3f) Color.White else Color.Black
+    fun contrast(x: Color) = (maxOf(x.luminance(), l) + 0.05f) / (minOf(x.luminance(), l) + 0.05f)
+    var t = 0f
+    var x = c
+    while (contrast(x) < 3f && t < 1f) { t += 0.1f; x = androidx.compose.ui.graphics.lerp(c, to, t) }
+    return x
+}
+
 /** DESIGN.md §2: Paper (indoor), Sun (high contrast outdoor), Night (dark). All values provisional (L0). */
 enum class PlanTheme { PAPER, SUN, NIGHT }
 
@@ -47,15 +58,7 @@ data class CanvasPalette(
     }
 
     /** An item colour lifted toward white until it reads on a dark canvas (>= 3:1); light canvases keep it. */
-    fun ink(c: Color): Color {
-        val bg = background.luminance()
-        if (bg >= 0.3f) return c
-        fun contrast(x: Color) = (maxOf(x.luminance(), bg) + 0.05f) / (minOf(x.luminance(), bg) + 0.05f)
-        var t = 0f
-        var x = c
-        while (contrast(x) < 3f && t < 1f) { t += 0.1f; x = androidx.compose.ui.graphics.lerp(c, Color.White, t) }
-        return x
-    }
+    fun ink(c: Color): Color = if (background.luminance() >= 0.3f) c else readable(c, background)
 
     /** Layer colour (AutoCAD Color Index) adapted to the canvas background. */
     fun layerColor(aci: Int): Color {

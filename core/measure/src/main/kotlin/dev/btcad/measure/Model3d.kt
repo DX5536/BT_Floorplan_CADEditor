@@ -23,7 +23,56 @@ public class Solid(
     public val triangleCount: Int get() = indices.size / 3
 }
 
-public class Model3d(public val origin: Vec2, public val bounds: Box, public val solids: List<Solid>)
+/**
+ * [solids] are items (their id), [lines] the plan's lines as flat ribbons (their slot id). Item sizes show as a
+ * ribbon only while selected, along the item's top.
+ */
+public class Model3d(
+    public val origin: Vec2, public val bounds: Box, public val solids: List<Solid>,
+    public val lines: List<Solid> = emptyList(), public val lineHalfWidth: Double = 0.02,
+) {
+    /**
+     * F-64: what a tap's ray hits first, [from] and [dir] in model coordinates (x east, y north, z up, around [origin]).
+     * Item solids first, else the ground (z = 0); null when the ray goes up into the sky.
+     */
+    public fun pick(from: DoubleArray, dir: DoubleArray): Hit? {
+        var best = Double.MAX_VALUE
+        var id: String? = null
+        for (s in solids) for (t in 0 until s.triangleCount) {
+            val d = rayTriangle(from, dir, s.positions, s.indices[t * 3] * 3, s.indices[t * 3 + 1] * 3, s.indices[t * 3 + 2] * 3)
+            if (d != null && d < best) { best = d; id = s.itemId }
+        }
+        if (id == null) {
+            if (dir[2] >= -1e-9) return null
+            best = -from[2] / dir[2]
+        }
+        val z = from[2] + dir[2] * best
+        return Hit(id, Vec2(origin.x + from[0] + dir[0] * best, origin.y + from[1] + dir[1] * best), if (id == null) 0.0 else z)
+    }
+}
+
+/** A picked spot: the item hit (null = the ground), where it is on the plan (world), and how high. */
+public data class Hit(val itemId: String?, val at: Vec2, val z: Double)
+
+/** Lines lie this high: above the 2 cm slabs (lawns, paths) so they stay visible. */
+public const val LINE_Z: Double = 0.03
+
+/** Möller–Trumbore: distance along the ray to the triangle at offsets [a], [b], [c] of [p], or null. */
+private fun rayTriangle(o: DoubleArray, d: DoubleArray, p: DoubleArray, a: Int, b: Int, c: Int): Double? {
+    val e1x = p[b] - p[a]; val e1y = p[b + 1] - p[a + 1]; val e1z = p[b + 2] - p[a + 2]
+    val e2x = p[c] - p[a]; val e2y = p[c + 1] - p[a + 1]; val e2z = p[c + 2] - p[a + 2]
+    val hx = d[1] * e2z - d[2] * e2y; val hy = d[2] * e2x - d[0] * e2z; val hz = d[0] * e2y - d[1] * e2x
+    val det = e1x * hx + e1y * hy + e1z * hz
+    if (abs(det) < 1e-12) return null
+    val f = 1 / det
+    val sx = o[0] - p[a]; val sy = o[1] - p[a + 1]; val sz = o[2] - p[a + 2]
+    val u = f * (sx * hx + sy * hy + sz * hz)
+    if (u < -1e-9 || u > 1 + 1e-9) return null
+    val qx = sy * e1z - sz * e1y; val qy = sz * e1x - sx * e1z; val qz = sx * e1y - sy * e1x
+    val v = f * (d[0] * qx + d[1] * qy + d[2] * qz)
+    if (v < -1e-9 || u + v > 1 + 1e-9) return null
+    return (f * (e2x * qx + e2y * qy + e2z * qz)).takeIf { it > 1e-9 }
+}
 
 private const val SLAB = 0.02 // paths, lawns, plain shapes: a thin plate, so they show without hiding the floor
 
@@ -39,12 +88,20 @@ public fun SketchItem.height3d(): Double = height?.takeIf { it > 0 } ?: assetOf(
 }
 
 /** The sketch's items as solids: walls with their door openings, everything else extruded to its height. */
-public fun SessionState.model3d(): Model3d? {
+/** [fixedOrigin]: keep the origin of an earlier build, so the scene doesn't shift under the camera as lines are added. */
+public fun SessionState.model3d(fixedOrigin: Vec2? = null): Model3d? {
     val shown = items.filter { it.door == null }
-    val all = shown.flatMap { itemCorners(it.id).orEmpty() }
+    val all = shown.flatMap { itemCorners(it.id).orEmpty() } + slots.flatMap { it.points }
     val bounds = Box.of(all) ?: return null
-    val origin = bounds.center // rule 5: never hand world-sized coordinates to the GPU
+    val origin = fixedOrigin ?: bounds.center // rule 5: never hand world-sized coordinates to the GPU
     val doors = items.filter { it.door != null }
+    // every door but a plain opening shows as a closed leaf in its opening
+    val leaves = doors.filter { it.door != DoorKind.OPENING }.map { d ->
+        val mesh = Mesh(origin)
+        val leaf = d.depth.takeIf { it > 1e-3 } ?: 0.04
+        mesh.prism(corners(d.center, d.width, leaf, d.rotationDeg), 0.0, d.height3d())
+        mesh.solid(d)
+    }
     val solids = shown.mapNotNull { item ->
         val mesh = Mesh(origin)
         val h = item.height3d()
@@ -54,8 +111,19 @@ public fun SessionState.model3d(): Model3d? {
         else itemCorners(item.id)?.let { mesh.prism(it, 0.0, h) }
         mesh.solid(item)
     }
-    return Model3d(origin, bounds, solids)
+    // shortcut: ribbon width follows the model size, not the zoom; a pixel-true width needs the camera
+    val half = (maxOf(bounds.width, bounds.height) * 0.003).coerceIn(0.01, 0.2)
+    val owner = items.flatMap { listOfNotNull(it.widthSlot to it, it.depthSlot?.let { d -> d to it }) }.toMap()
+    val lines = slots.filter { it.points.size >= 2 && (it.id !in owner || it.id == activeSlotId) }.map { slot ->
+        val z = owner[slot.id]?.let { it.height3d() + 0.02 } ?: LINE_Z
+        ribbon3d(slot.id, slot.points, slot.kind == SlotKind.POLYGON, origin, half, z)
+    }
+    return Model3d(origin, bounds, solids + leaves, lines, half)
 }
+
+/** A flat strip along [pts] at height [z], [half] wide each side; for lines being drawn and picked points too. */
+public fun ribbon3d(id: String, pts: List<Vec2>, closed: Boolean, origin: Vec2, half: Double, z: Double = LINE_Z): Solid =
+    Mesh(origin).apply { ribbon(pts, closed, half, z) }.solid(id)
 
 private fun circle(c: Vec2, r: Double, n: Int = 24) = List(n) { i -> val a = 2 * PI * i / n; Vec2(c.x + r * cos(a), c.y + r * sin(a)) }
 
@@ -129,6 +197,19 @@ private class Mesh(val origin: Vec2) {
             face(listOf(p(a, z0), p(b, z0), p(b, z1), p(a, z1)), doubleArrayOf(e.y, -e.x, 0.0)) // right of a CCW edge = outside
         }
     }
+
+    /** Flat strips along [pts], facing up. */
+    fun ribbon(pts: List<Vec2>, closed: Boolean, half: Double, z: Double) {
+        val n = if (closed) pts.size else pts.size - 1
+        for (k in 0 until n) {
+            val a = pts[k] - origin; val b = pts[(k + 1) % pts.size] - origin
+            val len = a.distanceTo(b).takeIf { it > 1e-9 } ?: continue
+            val side = Vec2(-(b.y - a.y) / len * half, (b.x - a.x) / len * half)
+            face(listOf(a + side, a - side, b - side, b + side).map { doubleArrayOf(it.x, it.y, z) }, doubleArrayOf(0.0, 0.0, 1.0))
+        }
+    }
+
+    fun solid(slotId: String) = Solid(slotId, null, null, pos.toDoubleArray(), nor.toDoubleArray(), idx.toIntArray())
 
     fun solid(item: SketchItem) =
         Solid(item.id, item.assetOf()?.group, item.color, pos.toDoubleArray(), nor.toDoubleArray(), idx.toIntArray())

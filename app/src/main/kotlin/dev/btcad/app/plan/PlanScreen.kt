@@ -4,7 +4,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.IosShare
@@ -12,7 +12,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.ContentCopy
 import dev.btcad.measure.nameOf
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
@@ -138,7 +138,9 @@ private val SheetPeek = 196.dp // fits the 46 sp readout and the 56 dp keys
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -> Unit = {}, onOpen3d: () -> Unit = {}) {
+fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -> Unit = {}) {
+    // F-64: the 3D view takes the canvas's place; sheet, mode rail, keypad and editor stay the same
+    var show3d by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val session by vm.sessionState.collectAsStateWithLifecycle()
     val device by vm.deviceState.collectAsStateWithLifecycle()
@@ -235,7 +237,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                     LucideButton(Lucide.Undo2, "Undo", IconMotion.TWIST_BACK, vm::undo)
                     ThemeMenu(ui.theme, vm::setTheme)
                     LucideButton(Lucide.Layers, "Layers", IconMotion.NUDGE_UP, { showLayers = true }, enabled = ui.render != null)
-                    OverflowMenu(vm, ui, onOpen = { openDoc.launch(arrayOf("*/*")) }, onNorth = { showNorth = true }, onSite = { showSite = true }, onSettings = onOpenSettings, on3d = onOpen3d)
+                    OverflowMenu(vm, ui, onOpen = { openDoc.launch(arrayOf("*/*")) }, onNorth = { showNorth = true }, onSite = { showSite = true }, onSettings = onOpenSettings, show3d = show3d, on3d = { show3d = !show3d })
                 },
             )
         },
@@ -269,7 +271,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                 render == null -> EmptyState(ui.error, onSample = vm::openSample, onSketch = vm::newSketch) { openDoc.launch(arrayOf("*/*")) }
                 else -> {
                     val viewport = vm.viewport
-                    PlanCanvas(
+                    if (show3d) Plan3d(vm, session, ui, Modifier.fillMaxSize()) else PlanCanvas(
                         render, session, ui, viewport,
                         onTap = vm::onTap, onDragStart = vm::onDragStart, onDragMove = vm::onDragMove, onDragEnd = vm::onDragEnd, onDragCancel = vm::onDragCancel,
                         onLongPress = { w, r, at -> vm.onLongPress(w, r, at.x, at.y) },
@@ -297,7 +299,8 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                         Modifier.align(Alignment.TopEnd).padding(10.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp,
                     ) { Column(Modifier.padding(vertical = 4.dp)) {
-                        LucideButton(Lucide.Scan, "Fit drawing", IconMotion.POP, { viewport.fitted = false })
+                        if (show3d) LucideButton(Lucide.Map, "Back to the 2D plan", IconMotion.POP, { show3d = false })
+                        else LucideButton(Lucide.Scan, "Fit drawing", IconMotion.POP, { viewport.fitted = false })
                         LucideButton(Lucide.Plus, "Add an item", IconMotion.TURN_QUARTER, { vm.showLibrary(true) })
                         Box {
                             var photoMenu by remember { mutableStateOf(false) }
@@ -411,7 +414,7 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
 }
 
 @Composable
-private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit, onNorth: () -> Unit, onSite: () -> Unit, onSettings: () -> Unit, on3d: () -> Unit) {
+private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit, onNorth: () -> Unit, onSite: () -> Unit, onSettings: () -> Unit, show3d: Boolean, on3d: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     LucideButton(Lucide.EllipsisVertical, "More", IconMotion.NUDGE_UP, { open = true })
     // grouped: plan file, measuring, this plan's place; app-wide view and tolerance settings live in Settings
@@ -430,11 +433,14 @@ private fun OverflowMenu(vm: PlanViewModel, ui: PlanUiState, onOpen: () -> Unit,
         )
         DropdownMenuItem(
             text = { Text("Site location (GPS)…") },
-            leadingIcon = { Icon(Icons.Default.Place, null) }, onClick = { open = false; onSite() }, enabled = ui.render != null,
+            leadingIcon = { Icon(Icons.Outlined.Place, null) }, onClick = { open = false; onSite() }, enabled = ui.render != null,
         )
         HorizontalDivider()
-        DropdownMenuItem(text = { Text("3D view") }, leadingIcon = { Icon(Icons.Default.ViewInAr, null) }, onClick = { open = false; on3d() })
-        DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { open = false; onSettings() })
+        DropdownMenuItem(
+            text = { Text(if (show3d) "2D plan" else "3D view") }, leadingIcon = { Icon(if (show3d) Lucide.Map else Icons.Default.ViewInAr, null) },
+            onClick = { open = false; on3d() }, enabled = ui.render != null,
+        )
+        DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) }, onClick = { open = false; onSettings() })
     }
 }
 

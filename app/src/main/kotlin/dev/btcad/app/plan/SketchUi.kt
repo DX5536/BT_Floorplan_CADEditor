@@ -2,6 +2,8 @@ package dev.btcad.app.plan
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,13 +133,13 @@ fun ItemLibrarySheet(decimalComma: Boolean, onPick: (Asset) -> Unit, onDismiss: 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding()) {
             Text("Add an item", style = MaterialTheme.typography.titleLarge)
-            Text("Drop it roughly in place, then type or measure its real size.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Drop it in roughly, then type or measure its size.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutdoorAssets.all.groupBy { it.group }.toSortedMap().forEach { (group, assets) ->
                 Text(groupNames.getValue(group), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-                assets.chunked(3).forEach { row ->
-                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { a -> AssetTile(a, decimalComma, Modifier.weight(1f)) { onPick(a) } }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                // even rows that fill the width: 10 → 3,3,2,2 instead of 3,3,3,1
+                balancedRows(assets, 3).forEach { row ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { a -> AssetTile(a, decimalComma, Modifier.weight(1f).fillMaxHeight()) { onPick(a) } }
                     }
                 }
             }
@@ -144,21 +148,33 @@ fun ItemLibrarySheet(decimalComma: Boolean, onPick: (Asset) -> Unit, onDismiss: 
     }
 }
 
+/** [items] in rows of at most [max], as even as possible, longer rows first: 8 → 3, 3, 2; 10 → 3, 3, 2, 2. */
+internal fun <T> balancedRows(items: List<T>, max: Int): List<List<T>> {
+    if (items.isEmpty()) return emptyList()
+    val rows = (items.size + max - 1) / max
+    val base = items.size / rows
+    val extra = items.size % rows
+    var at = 0
+    return List(rows) { r -> val n = base + if (r < extra) 1 else 0; items.subList(at, at + n).also { at += n } }
+}
+
 @Composable
 private fun AssetTile(a: Asset, comma: Boolean, modifier: Modifier, onClick: () -> Unit) {
     var trigger by remember { mutableIntStateOf(0) }
-    val color = itemColor(a.group)
+    val base = itemColor(a.group)
+    val tile = base.copy(alpha = 0.10f).compositeOver(MaterialTheme.colorScheme.surfaceContainerLow)
+    val color = remember(base, tile) { dev.btcad.app.ui.readable(base, tile) } // icon keeps 3:1 on its tile in every theme
     Surface(
         onClick = { trigger++; onClick() }, modifier = modifier.heightIn(min = 96.dp), shape = RoundedCornerShape(16.dp),
-        color = color.copy(alpha = 0.10f), contentColor = MaterialTheme.colorScheme.onSurface,
+        color = tile, contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
             if (a.outline != null) OutlineIcon(a.outline!!, color)
             else if (a.group == AssetGroup.DOOR || a.group == AssetGroup.INTERIOR) SymbolIcon(a, color)
             else AnimatedIcon(assetIcon(a.id), null, IconMotion.POP, trigger, tint = color, size = 28.dp)
             Text(
                 a.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center, minLines = 2,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Text(size(a, comma), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -228,14 +244,16 @@ fun ItemEditorSheet(
     // fully open: half-open, the lower fields hid behind the navigation bar
     ModalBottomSheet(onDismissRequest = { save(); onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 20.dp).navigationBarsPadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.Top) {
                 // shapes show their own outline, as in the library
-                OutdoorAssets.byId(item.asset)?.outline?.let { OutlineIcon(it, tint) }
-                    ?: AnimatedIcon(assetIcon(item.asset), null, IconMotion.POP, 1, tint = tint, size = 28.dp)
+                androidx.compose.foundation.layout.Box(Modifier.padding(top = FieldTop).height(56.dp), contentAlignment = Alignment.Center) {
+                    OutdoorAssets.byId(item.asset)?.outline?.let { OutlineIcon(it, tint) }
+                        ?: AnimatedIcon(assetIcon(item.asset), null, IconMotion.POP, 1, tint = tint, size = 28.dp)
+                }
                 Spacer(Modifier.width(12.dp))
                 OutlinedTextField(label, { label = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                UnitMenu(unit) { unit = it }
+                androidx.compose.foundation.layout.Box(Modifier.padding(top = FieldTop)) { UnitMenu(unit) { unit = it } }
             }
             SizeRow(if (item.round) "Diameter" else if (fence) "Length" else "Width", unit.symbol, width, { width = it }, wOk != null, session.slot(item.widthSlot)?.effectiveValue != null) {
                 save(); onMeasure(item.widthSlot)
@@ -271,13 +289,13 @@ fun ItemEditorSheet(
                 supportingText = { Text("For the 3D view. Leave empty if unknown.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     rotation, { rotation = it }, label = { Text("Rotation") }, suffix = { Text("°") }, singleLine = true, isError = rOk == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
                 )
                 var turn by remember { mutableIntStateOf(0) }
-                FilledTonalButton(onClick = { turn++; rotation = (((rOk ?: 0.0) + 90.0) % 360.0).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } }) {
+                FilledTonalButton(modifier = Modifier.padding(top = FieldTop).height(56.dp), onClick = { turn++; rotation = (((rOk ?: 0.0) + 90.0) % 360.0).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } }) {
                     AnimatedIcon(Lucide.RotateCw, null, IconMotion.TURN_QUARTER, turn, size = 18.dp)
                     Spacer(Modifier.width(6.dp)); Text("Turn 90°")
                 }
@@ -315,17 +333,20 @@ fun ItemEditorSheet(
 
 @Composable
 private fun SizeRow(name: String, unit: String, value: String, onValue: (String) -> Unit, valid: Boolean, measured: Boolean, onMeasure: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value, onValue, label = { Text(name) }, suffix = { Text(unit) }, singleLine = true, isError = !valid,
-            supportingText = { Text(if (!valid) "Enter a size, like 2,5" else if (measured) "Measured" else "Sketched — measure it to be sure") },
+            supportingText = { Text(if (!valid) "Enter a size, like 2,5" else if (measured) "Measured" else "Sketched, not measured yet") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
         )
-        FilledTonalButton(onClick = onMeasure, modifier = Modifier.height(56.dp)) {
+        FilledTonalButton(onClick = onMeasure, modifier = Modifier.padding(top = FieldTop).height(56.dp)) {
             AnimatedIcon(Lucide.Crosshair, null, IconMotion.NONE, 0, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("Measure")
         }
     }
 }
+
+/** An OutlinedTextField's box starts this far down, below its floating label: buttons beside it line up with the box. */
+private val FieldTop = 8.dp
 
 /** F-42: type the bearing of the locked line. */
 @Composable
@@ -371,8 +392,8 @@ fun UnitMenu(unit: LengthUnit, onUnit: (LengthUnit) -> Unit) {
 
 /** Colours for areas and items: earthy and site-like, readable under the plan's lines; plus "Auto". */
 val PickColors: List<Long> = listOf(
-    0xFF4CAF50, 0xFF8BC34A, 0xFF2F855A, 0xFF1E88C8, 0xFF26A69A, 0xFFA0814F,
-    0xFF8D6E63, 0xFFE07B1F, 0xFFD84343, 0xFF9C6ADE, 0xFF5B6B7F, 0xFF9E9E9E,
+    0xFF4CAF50, 0xFF8BC34A, 0xFF2F855A, 0xFF1E88C8, 0xFF26A69A,
+    0xFFA0814F, 0xFFE07B1F, 0xFFD84343, 0xFF9C6ADE, 0xFF5B6B7F,
 )
 
 /** Automatic area colour: a stable pick per area, so neighbours differ. */
@@ -382,8 +403,13 @@ fun autoAreaColor(slotId: String): Color = Color(PickColors[(slotId.hashCode() a
 @Composable
 fun ColorRow(selected: Long?, auto: Color, onPick: (Long?) -> Unit) {
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Auto + 10 presets + Custom = 12, two rows of six on a phone
         Swatch(auto, selected == null, "Auto") { onPick(null) }
         PickColors.forEach { c -> Swatch(Color(c), selected == c, null) { onPick(c) } }
+        var picking by remember { mutableStateOf(false) }
+        CustomSwatch(selected?.takeIf { it !in PickColors }) { picking = true }
+        if (picking) CustomColorDialog(selected ?: (auto.toArgb().toLong() and 0xFFFFFFFF), // start from what is shown now
+             onPick = { onPick(it) }, onDismiss = { picking = false })
     }
 }
 

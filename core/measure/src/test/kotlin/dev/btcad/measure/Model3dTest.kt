@@ -48,9 +48,11 @@ class Model3dTest {
         val before = s.state.value.model3d()!!.solids.single().volume()
         val door = s.addItem(asset("door"), Vec2(0.5, -1.9), snapRadius = 1.0)
         val m = s.state.value.model3d()!!
-        assertEquals(1, m.solids.size) // doors are openings, not solids
         val h = door.height3d()
-        assertEquals(before - door.width * 0.115 * h, m.solids.single().volume(), 1e-6)
+        val wall = m.solids.first { it.itemId != door.id }
+        assertEquals(before - door.width * 0.115 * h, wall.volume(), 1e-6)
+        val leaf = m.solids.single { it.itemId == door.id } // a closed leaf, 4 cm while the door is a line
+        assertEquals(door.width * 0.04 * h, leaf.volume(), 1e-6)
     }
 
     @Test fun `a flat shape is a thin plate`() {
