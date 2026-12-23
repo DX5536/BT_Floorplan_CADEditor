@@ -47,6 +47,7 @@ import dev.btcad.app.container
 import dev.btcad.measure.device.AaFrame
 import dev.btcad.measure.device.ConnectionState
 import dev.btcad.measure.device.Hex
+import dev.btcad.measure.device.ZbKey
 import kotlinx.coroutines.launch
 
 /** Scan / connect / demo toggle, and the "Learn device" raw view (BLE_PROTOCOL.md §5). */
@@ -58,6 +59,8 @@ fun DeviceScreen(onBack: () -> Unit) {
     val state by c.deviceState.collectAsStateWithLifecycle()
     val demo by c.demoMode.collectAsStateWithLifecycle()
     val results by ble.scanResults.collectAsStateWithLifecycle()
+    val remoteKeys by ble.remoteKeys.collectAsStateWithLifecycle()
+    val keepAwake by ble.keepAwake.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val raw = remember { mutableStateListOf<String>() }
     LaunchedEffect(Unit) {
@@ -109,8 +112,10 @@ fun DeviceScreen(onBack: () -> Unit) {
                     ) { Text(if (state == ConnectionState.Scanning) "Scanning…" else if (connected) "Scan for another meter" else "Scan") }
                     if (connected) OutlinedButton(onClick = { scope.launch { ble.disconnect() } }, modifier = Modifier.heightIn(min = 56.dp)) { Text("Disconnect") }
                 }
-                if (results.isNotEmpty()) Text("Meters nearby", style = MaterialTheme.typography.titleSmall)
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
+                // the screen does not scroll: open developer tools take the list's room, or their buttons end up off screen
+                val showNearby = !(connected && (devTools || remoteKeys))
+                if (showNearby && results.isNotEmpty()) Text("Meters nearby", style = MaterialTheme.typography.titleSmall)
+                if (showNearby) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
                     items(results, key = { it.address }) { d ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { scope.launch { ble.connect(d.address) } }.padding(vertical = 8.dp),
@@ -125,6 +130,10 @@ fun DeviceScreen(onBack: () -> Unit) {
                     }
                 }
             }
+            if (!demo && remoteKeys && state is ConnectionState.Ready) MeterControls(
+                keepAwake = keepAwake, onKeepAwake = ble::setKeepAwake,
+                press = { key, long -> scope.launch { ble.pressKey(key, long) } },
+            )
             HorizontalDivider()
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { c.setDemo(!demo) }) {
                 Column(Modifier.weight(1f)) {
@@ -154,6 +163,41 @@ fun DeviceScreen(onBack: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The ZB-08's keys, pressed from the phone (F-07): useful when the meter sits 30 m away on a tripod.
+ * The meter reports none of these settings back, so the app cannot show their current state.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun MeterControls(keepAwake: Boolean, onKeepAwake: (Boolean) -> Unit, press: (key: Int, long: Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider()
+        Text("Meter controls", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Check the edge icon on the meter: lengths are taken from the rear edge unless you switch it, and it goes back to rear when the meter turns off. " +
+                "Keep the meter's beep on (bP.on in its start-up menu) so you hear every reading.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val m = Modifier.heightIn(min = 56.dp)
+            OutlinedButton(onClick = { press(ZbKey.REFERENCE, false) }, modifier = m) { Text("Switch edge") }
+            OutlinedButton(onClick = { press(ZbKey.PLUS_MINUS, true) }, modifier = m) { Text("Next unit") }
+            OutlinedButton(onClick = { press(ZbKey.FUNCTION, false) }, modifier = m) { Text("Next mode") }
+            OutlinedButton(onClick = { press(ZbKey.CLEAR, false) }, modifier = m) { Text("Clear") }
+            OutlinedButton(onClick = { press(ZbKey.CLEAR, true) }, modifier = m) { Text("Switch off") }
+        }
+        Text("The unit only changes the meter's display: the app always receives millimetres.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onKeepAwake(!keepAwake) }) {
+            Column(Modifier.weight(1f)) {
+                Text("Keep meter awake", style = MaterialTheme.typography.bodyLarge)
+                Text("Presses a spare key every 30 s. The meter beeps each time.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = keepAwake, onCheckedChange = onKeepAwake)
         }
     }
 }

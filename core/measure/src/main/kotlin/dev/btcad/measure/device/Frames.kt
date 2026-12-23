@@ -125,6 +125,28 @@ public object AaRegisterParser : FrameParser {
     }
 }
 
+/**
+ * ZB-08 virtual key presses: register 0x01CA = key code, a long press is [LONG] + key
+ * (confirmed on a real meter with the user watching the display, BLE_PROTOCOL.md §4.1).
+ */
+public object ZbKey {
+    public const val MEAS: Int = 0
+    /** Cycles the measuring modes (cosine, area, volume…), like the meter's function key. */
+    public const val FUNCTION: Int = 1
+    /** Short: add/subtract. Long: next display unit. */
+    public const val PLUS_MINUS: Int = 2
+    /** Toggles the reference edge (front/rear). */
+    public const val REFERENCE: Int = 3
+    /** Short: clear. Long: switch the meter off. */
+    public const val CLEAR: Int = 4
+    /** No function, but the meter beeps and resets its auto-off timer (keep-awake). */
+    public const val IDLE: Int = 5
+    public const val LONG: Int = 0x10
+
+    public fun press(key: Int, long: Boolean = false): ByteArray =
+        AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, (key + if (long) LONG else 0).toByte()))
+}
+
 /** A GATT layout to try. Notify/write may be the same characteristic. */
 public data class BleProfile(
     val name: String,
@@ -135,6 +157,10 @@ public data class BleProfile(
     val triggerCommand: ByteArray? = null,
     /** Written before [triggerCommand] when the meter must switch its laser on first (ZB-08). */
     val armCommand: ByteArray? = null,
+    /** The meter takes virtual key presses ([ZbKey]): reference edge, unit, mode, clear, off from the app. */
+    val remoteKeys: Boolean = false,
+    /** Written every few seconds to stop the meter's auto-off, if the user asks for it. Null = not supported. */
+    val keepAwakeCommand: ByteArray? = null,
     /**
      * Binary meters: each notification is one frame, decoded by this parser (no newline splitting, a float can
      * contain 0x0A). Null = text meter, assembled and read by the generic ASCII parser.
@@ -152,9 +178,6 @@ public object BleProfiles {
     private fun u16(x: String) = "0000$x-0000-1000-8000-00805f9b34fb"
     public const val CCCD: String = "00002902-0000-1000-8000-00805f9b34fb"
 
-    /** ZB-08: register 0x01CA = 1 switches the laser on, = 0 measures (confirmed on a real meter, BLE_PROTOCOL.md §4). */
-    public val ZB_LASER_ON: ByteArray = AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, 0x01))
-    public val ZB_MEASURE: ByteArray = AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, 0x00))
 
     public val all: List<BleProfile> = listOf(
         BleProfile("Leica DISTO", "3ab10100-f831-4395-b29d-570977d5bf94",
@@ -171,7 +194,9 @@ public object BleProfiles {
         BleProfile("Dialog SPS", "0783b03e-8535-b5a0-7140-a304d2495cb7",
             notify = listOf("0783b03e-8535-b5a0-7140-a304d2495cb8"), write = listOf("0783b03e-8535-b5a0-7140-a304d2495cba"),
             // shortcut: assumes every Dialog SPS meter speaks the ZB-08 register protocol; split by device name if a text one turns up
-            triggerCommand = ZB_MEASURE, armCommand = ZB_LASER_ON, parser = AaRegisterParser),
+            // MEAS twice: the first press switches the laser on (or measures, if it was on already), the second measures
+            triggerCommand = ZbKey.press(ZbKey.MEAS), armCommand = ZbKey.press(ZbKey.MEAS), parser = AaRegisterParser,
+            remoteKeys = true, keepAwakeCommand = ZbKey.press(ZbKey.IDLE)),
         BleProfile("Nordic UART", "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
             notify = listOf("6e400003-b5a3-f393-e0a9-e50e24dcca9e"), write = listOf("6e400002-b5a3-f393-e0a9-e50e24dcca9e")),
     )

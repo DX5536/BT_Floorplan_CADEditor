@@ -115,12 +115,17 @@ The manual says nothing about the protocol (only "turn on, search for ZB-XX in t
 | Notify characteristic | `…cb8` |
 | Write characteristic | `…cba` |
 | Frame format | binary, one notification = one frame: `AA 00` · register (u16 BE) · word count (u16 BE) · words (count × 2 bytes) · checksum = sum of all bytes after `AA`, mod 256 |
-| Reading | register `0x0022`, 3 words: words 0–1 = distance in **mm**, u32 BE; word 2 = changes between shots (`0x1C`–`0x23`), meaning unknown [?]. Example: `AA 00 00 22 00 03 00 00 01 27 00 20 6D` = 0.295 m |
-| Remote trigger | write register `0x01CA`: value 1 (`AA 00 01 CA 00 01 00 01 CD`) switches the laser on, then value 0 (`…00 00 CC`) measures. A reading arrives about 350 ms after the second write. Value 0 alone does nothing while the laser is off. The app waits 600 ms between the two writes; that worked every time |
+| Reading | register `0x0022`, 3 words: words 0–1 = distance in **mm**, u32 BE; word 2 = changes between shots (`0x16`–`0x27`), probably signal strength [?]. Example: `AA 00 00 22 00 03 00 00 01 27 00 20 6D` = 0.295 m |
+| Key presses | write register `0x01CA` = key code: `AA 00 01 CA 00 01 00 KK sum`. A long press is `0x10` + key. The meter beeps for every recognised key |
+| Key map (short) | `0` MEAS · `1` function (cycles modes: cosine → next function…) · `2` ±/U (add/subtract) · `3` reference edge front/rear · `4` C/OFF (clear) · `5`–`9` no visible effect, but beep and reset the auto-off timer |
+| Key map (long) | `0x10` hold MEAS = continuous measuring (a frame every ~0.27 s; neither MEAS nor clear stopped it, switching off did) · `0x12` hold ±/U = next display unit · `0x14` hold C/OFF = switch off. `0x11`, `0x13` untested [?] |
+| Remote trigger | MEAS twice: the first press switches the laser on (or measures if it is on), the second measures; the reading arrives ~350 ms later. The app waits 600 ms between them. Do **not** send key `1` first: it switches the meter to cosine mode |
+| Keep awake | screen dims after 30 s idle, meter switches off after 2 min. Key `5` every 30 s keeps it on (it beeps). `0xFF` is silent but does not reset the timer |
 | Echo | the meter echoes every write back on the notify characteristic; these are not readings |
+| Unit | frames are always mm, also when the display shows feet. The display unit cannot be read |
+| Reference edge, mode, sound | not reported in any frame: switching the edge only shifted the distance by the meter body (+83 mm to rear), word 2 stayed in its jitter range. The app can switch them but not show their state. Sound (`bP.on`/`oFF`) and calibration are only in the start-up menu; no BLE command known |
 | Laser vs tape vs angle marker | not seen yet [?] |
 | Battery | not seen yet [?] |
-| Unit switch | readings stayed in mm; whether the meter's display unit changes the frame is untested [?] |
 
 ## 5. App design that doesn't wait for the answer
 

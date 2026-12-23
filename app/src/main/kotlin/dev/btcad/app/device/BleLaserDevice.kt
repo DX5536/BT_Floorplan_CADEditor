@@ -55,6 +55,8 @@ private const val OP_TIMEOUT_MS = 3_000L
 private const val CONNECT_WATCHDOG_MS = 20_000L
 // ZB-08 ignores the measure write until its laser is on; 600 ms worked every time on the real meter
 private const val ARM_DELAY_MS = 600L
+// one harmless key every 30 s: the ZB-08 dims at 30 s idle and switches off at 2 min (user's choice, checked on the real meter)
+private const val KEEP_AWAKE_MS = 30_000L
 
 /**
  * BLE client for laser meters (BLE_PROTOCOL.md). The A-100's exact GATT layout is still unconfirmed, so after
@@ -88,6 +90,13 @@ class BleLaserDevice(
 
     private val _scan = MutableStateFlow<List<ScannedDevice>>(emptyList())
     val scanResults: StateFlow<List<ScannedDevice>> = _scan.asStateFlow()
+    private val _remoteKeys = MutableStateFlow(false)
+    /** The connected meter takes key presses from the app ([pressKey]). */
+    val remoteKeys: StateFlow<Boolean> = _remoteKeys.asStateFlow()
+    private val _keepAwake = MutableStateFlow(false)
+    // shortcut: not persisted, off after an app restart; move to DataStore if users want it always on
+    val keepAwake: StateFlow<Boolean> = _keepAwake.asStateFlow()
+    fun setKeepAwake(on: Boolean) { _keepAwake.value = on }
 
     // ---- state confined to gattThread ----
     private var gatt: BluetoothGatt? = null
@@ -99,6 +108,7 @@ class BleLaserDevice(
     private var watchdogJob: Job? = null
     private var setUpJob: Job? = null
     private var flushJob: Job? = null
+    private var awakeJob: Job? = null
     private var scanStopJob: Job? = null
     private var scanning = false
     private var lastBattery: Int? = null
@@ -195,6 +205,8 @@ class BleLaserDevice(
         watchdogJob?.cancel()
         setUpJob?.cancel()
         flushJob?.cancel()
+        awakeJob?.cancel()
+        _remoteKeys.value = false
         pendingOp?.result?.cancel()
         pendingOp = null
         assemblers.clear()
@@ -227,13 +239,16 @@ class BleLaserDevice(
         writeNow(cmd)
     }
 
+    /** A key on the meter, pressed from the app (ZB-08: reference edge, unit, mode, clear, off). */
+    suspend fun pressKey(key: Int, long: Boolean = false): Boolean =
+        if (_remoteKeys.value) send(dev.btcad.measure.device.ZbKey.press(key, long)) else false
+
     /** Send arbitrary bytes (Learn device screen, e.g. the AA-framed commands from BLE_PROTOCOL.md). */
     suspend fun send(bytes: ByteArray): Boolean = withContext(gattThread) { writeNow(bytes) }
 
     private suspend fun writeNow(bytes: ByteArray): Boolean {
         val g = gatt ?: return false
         val c = writeChar ?: return false
-        android.util.Log.i("BtCadBle", "tx ${dev.btcad.measure.device.Hex.of(bytes)}") // TEMP probe
         val noResponse = c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0
         val type = if (noResponse) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         val status = awaitOp(c.uuid) {
@@ -304,6 +319,16 @@ class BleLaserDevice(
         watchdogJob?.cancel()
         reconnectAttempt = 0
         _state.value = ConnectionState.Ready(g.device.name ?: "Laser meter", g.device.address, p?.name ?: "learn (unknown profile)", lastBattery)
+        _remoteKeys.value = p?.remoteKeys == true
+        awakeJob?.cancel()
+        p?.keepAwakeCommand?.let { cmd ->
+            awakeJob = scope.launch {
+                while (isActive) {
+                    delay(KEEP_AWAKE_MS)
+                    if (_keepAwake.value) writeNow(cmd)
+                }
+            }
+        }
         flushJob?.cancel()
         flushJob = scope.launch {
             while (isActive) {
@@ -336,7 +361,6 @@ class BleLaserDevice(
             return
         }
         _raw.tryEmit(bytes)
-        android.util.Log.i("BtCadBle", "rx ${dev.btcad.measure.device.Hex.of(bytes)}") // TEMP probe
         // binary meters: one notification = one frame (N-06: the reading log persists what handleFrame emits)
         profile?.parser?.let { binary -> binary.parse(bytes)?.let { _readings.tryEmit(it) }; return }
         assemblers.getOrPut(c) { FrameAssembler() }.feed(bytes, SystemClock.elapsedRealtime()).forEach(::handleFrame)

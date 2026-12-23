@@ -97,17 +97,25 @@ class FrameParsingTest {
     }
 
     @Test fun `ZB-08 command echoes and bad checksums are not readings (F-07)`() {
-        assertNull(AaRegisterParser.parse(BleProfiles.ZB_LASER_ON), "echo of the laser-on write")
-        assertNull(AaRegisterParser.parse(BleProfiles.ZB_MEASURE), "echo of the measure write")
+        assertNull(AaRegisterParser.parse(ZbKey.press(ZbKey.MEAS)), "echo of a key write")
         val bad = zb(0x00, 0x00, 0x22, 0x00, 0x03, 0x00, 0x00, 0x01, 0x27, 0x00, 0x20).also { it[it.lastIndex]++ }
         assertNull(AaRegisterParser.parse(bad))
     }
 
-    @Test fun `Dialog SPS meters (ZB-08) can be shot remotely - laser on, then measure (F-07)`() {
+    @Test fun `ZB-08 Shoot presses MEAS twice and never the function key (F-07)`() {
         val p = BleProfiles.match(listOf("0783b03e-8535-b5a0-7140-a304d2495cb7"))!!
-        assertArrayEquals(BleProfiles.ZB_LASER_ON, p.armCommand)
-        assertArrayEquals(BleProfiles.ZB_MEASURE, p.triggerCommand)
+        val meas = zb(0x00, 0x01, 0xCA, 0x00, 0x01, 0x00, 0x00) // AA 00 01 CA 00 01 00 00 CC, seen working on the meter
+        assertArrayEquals(meas, p.armCommand, "the function key (1) put the meter in cosine mode")
+        assertArrayEquals(meas, p.triggerCommand)
         assertTrue(p.parser === AaRegisterParser)
+        assertTrue(p.remoteKeys)
+    }
+
+    @Test fun `ZB-08 key frames - long press adds 0x10, checksum is the byte sum (F-07)`() {
+        assertEquals("AA 00 01 CA 00 01 00 03 CF", Hex.of(ZbKey.press(ZbKey.REFERENCE)))
+        assertEquals("AA 00 01 CA 00 01 00 12 DE", Hex.of(ZbKey.press(ZbKey.PLUS_MINUS, long = true)))
+        assertEquals("AA 00 01 CA 00 01 00 14 E0", Hex.of(ZbKey.press(ZbKey.CLEAR, long = true)))
+        assertArrayEquals(ZbKey.press(ZbKey.IDLE), BleProfiles.match(listOf("0783b03e-8535-b5a0-7140-a304d2495cb7"))!!.keepAwakeCommand)
     }
 
     @Test fun `binary profiles are matched by characteristic when the service is unknown`() {
