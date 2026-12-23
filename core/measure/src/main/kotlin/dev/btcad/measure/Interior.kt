@@ -30,6 +30,8 @@ public fun SessionState.doorSnap(doorId: String, at: Vec2, radius: Double): Door
     val doorWidth = items.firstOrNull { it.id == doorId }?.let { itemSize(it.id)?.first } ?: 0.0
     var best: DoorSnap? = null
     var bestDist = radius
+    // ends of drawn lines and area corners: a jamb lands exactly on one (a measured offset from a corner)
+    val marks = slots.flatMap { it.points }
     for (host in items) {
         val a = host.assetOf() ?: continue
         if (host.id == doorId || host.round || a.group !in hostGroups || a.door != null) continue
@@ -55,7 +57,12 @@ public fun SessionState.doorSnap(doorId: String, at: Vec2, radius: Double): Door
             val half = minOf(doorWidth / 2, len / 2)
             val along = (at - p).dot(u)
             val dist = (p + u * along.coerceIn(0.0, len)).distanceTo(at) // to the wall itself
-            val foot = p + u * along.coerceIn(half, len - half) // the door fully on it
+            var at0 = along
+            // nearest mark on this wall that a jamb (centre ± half) is within reach of
+            marks.filter { m -> val s = (m - p).dot(u); s in 0.0..len && (p + u * s).distanceTo(m) <= radius }
+                .flatMap { m -> val s = (m - p).dot(u); listOf(s + half, s - half) }
+                .minByOrNull { abs(it - along) }?.takeIf { abs(it - along) <= radius }?.let { at0 = it }
+            val foot = p + u * at0.coerceIn(half, len - half) // the door fully on it
             if (dist <= bestDist) {
                 bestDist = dist
                 val n = Vec2(-u.y, u.x)

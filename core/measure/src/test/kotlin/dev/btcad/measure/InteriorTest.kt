@@ -47,6 +47,27 @@ class InteriorTest {
         assertEquals(1.5 - 1.25, door.center.x, 1e-9)
     }
 
+    @Test fun `a door jamb snaps onto the end of a line drawn along the wall (F-59)`() {
+        s.addItem(asset("house"), Vec2(0.0, 0.0)) // bottom wall y −4, from x −5
+        s.addDistance(Vec2(-5.0, -4.0), Vec2(-4.82, -4.0), dev.btcad.geometry.AxisLock.FREE) // 18 cm from the corner
+        val door = s.addItem(asset("door"), Vec2(-4.3, -4.2), snapRadius = 0.3)
+        val half = s.state.value.itemSize(door.id)!!.first / 2
+        assertEquals(-4.82 + half, door.center.x, 1e-9) // left jamb exactly on the line's end
+        // dropped further along the wall, it is left where it was put
+        s.moveItem(door.id, Vec2(-2.0, -4.2), newUndoStep = true, snapRadius = 0.3)
+        assertEquals(-2.0, s.state.value.items.first { it.id == door.id }.center.x, 1e-9)
+    }
+
+    @Test fun `furniture dragged near a room corner sits exactly in it`() {
+        s.addItem(asset("room"), Vec2(0.0, 0.0)) // 4 × 3,5: bottom-left corner at (−2, −1,75)
+        val w = s.addItem(asset("wardrobe"), Vec2(5.0, 5.0)) // 1,5 × 0,6
+        s.moveItem(w.id, Vec2(-1.2, -1.41), newUndoStep = true, snapRadius = 0.3)
+        assertEquals(Vec2(-1.25, -1.45).x, s.state.value.items.first { it.id == w.id }.center.x, 1e-9)
+        assertEquals(-1.45, s.state.value.items.first { it.id == w.id }.center.y, 1e-9)
+        s.moveItem(w.id, Vec2(0.0, 0.0), newUndoStep = true, snapRadius = 0.3) // nothing within reach: stays
+        assertEquals(Vec2(0.0, 0.0), s.state.value.items.first { it.id == w.id }.center)
+    }
+
     @Test fun `far from walls, or with snapping off, a door stays where it was put`() {
         s.addItem(asset("house"), Vec2(0.0, 0.0))
         val door = s.addItem(asset("door"), Vec2(0.0, -10.0), snapRadius = 1.0)

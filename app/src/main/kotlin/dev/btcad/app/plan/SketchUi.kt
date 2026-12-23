@@ -1,6 +1,9 @@
 package dev.btcad.app.plan
 
 import androidx.compose.foundation.layout.Arrangement
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -25,6 +28,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -126,24 +131,84 @@ private fun size(a: Asset, comma: Boolean): String {
     return if (a.round) "Ø ${n(a.width)} m" else if (a.door != null) "${n(a.width)} m wide" else "${n(a.width)} × ${n(a.depth)} m"
 }
 
-/** F-44: the catalogue. Every item drops in at a typical size, in metres, ready to be measured. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * F-44: the catalogue. Every item drops in at a typical size, in metres, ready to be measured.
+ * The search bar stays on top; categories fold, and the next folded one opens as you scroll down to it.
+ */
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ItemLibrarySheet(decimalComma: Boolean, onPick: (Asset) -> Unit, onDismiss: () -> Unit) {
+    val groups = remember { OutdoorAssets.all.groupBy { it.group }.toSortedMap() }
+    var query by remember { mutableStateOf("") }
+    var open by remember { mutableStateOf(setOf(groups.firstKey())) }
+    var closedByUser by remember { mutableStateOf(emptySet<AssetGroup>()) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val q = query.trim()
+    androidx.compose.runtime.LaunchedEffect(q) { list.scrollToItem(0) } // results start at the top, not where browsing left off
+    val shown = if (q.isEmpty()) groups else groups.mapValues { (g, a) ->
+        if (groupNames.getValue(g).contains(q, ignoreCase = true)) a else a.filter { it.name.contains(q, ignoreCase = true) }
+    }.filterValues { it.isNotEmpty() }
+    // one category per scroll gesture: the first folded header on screen opens when you drag the list up
+    val opener = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            var used = false
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (available.y < 0 && !used && query.isBlank()) {
+                    val next = list.layoutInfo.visibleItemsInfo.mapNotNull { (it.key as? String)?.removePrefix("h:")?.let { k -> AssetGroup.entries.firstOrNull { g -> g.name == k } } }
+                        .firstOrNull { it !in open && it !in closedByUser }
+                    if (next != null) { open = open + next; used = true }
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+            override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity { used = false; return super.onPostFling(consumed, available) }
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding()) {
+        Column(Modifier.fillMaxHeight().padding(horizontal = 16.dp).navigationBarsPadding().imePadding()) {
             Text("Add an item", style = MaterialTheme.typography.titleLarge)
             Text("Drop it in roughly, then type or measure its size.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutdoorAssets.all.groupBy { it.group }.toSortedMap().forEach { (group, assets) ->
-                Text(groupNames.getValue(group), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-                // even rows that fill the width: 10 → 3,3,2,2 instead of 3,3,3,1
-                balancedRows(assets, 3).forEach { row ->
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { a -> AssetTile(a, decimalComma, Modifier.weight(1f).fillMaxHeight()) { onPick(a) } }
+            // outside the list, so it never scrolls away
+            OutlinedTextField(
+                query, { query = it }, placeholder = { Text("Search items, e.g. bed, gate, tree") }, singleLine = true,
+                leadingIcon = { Icon(dev.btcad.app.ui.Lucide.Search, null) },
+                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(dev.btcad.app.ui.Lucide.X, "Clear search") } },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            )
+            if (shown.isEmpty()) Text("No item matches \u201c$q\u201d. Try Basic shapes: a box or circle fits anything.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 16.dp))
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).nestedScroll(opener), state = list) {
+                shown.forEach { (group, assets) ->
+                    val expanded = q.isNotEmpty() || group in open
+                    stickyHeader(key = "h:${group.name}") {
+                        Surface(
+                            onClick = {
+                                if (expanded) { open = open - group; closedByUser = closedByUser + group }
+                                else {
+                                    open = open + group; closedByUser = closedByUser - group
+                                    val i = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "h:${group.name}" }?.index
+                                    if (i != null) scope.launch { list.animateScrollToItem(i) }
+                                }
+                            },
+                            enabled = q.isEmpty(), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(groupNames.getValue(group), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                Text("${assets.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (q.isEmpty()) Icon(if (expanded) dev.btcad.app.ui.Lucide.ChevronUp else dev.btcad.app.ui.Lucide.ChevronDown, if (expanded) "Fold" else "Open", Modifier.padding(start = 8.dp).size(20.dp))
+                            }
+                        }
+                    }
+                    // even rows that fill the width: 10 → 3,3,2,2 instead of 3,3,3,1
+                    if (expanded) balancedRows(assets, 3).forEachIndexed { i, row ->
+                        item(key = "r:${group.name}:$i") {
+                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 8.dp).animateItem(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { a -> AssetTile(a, decimalComma, Modifier.weight(1f).fillMaxHeight()) { onPick(a) } }
+                            }
+                        }
                     }
                 }
+                item { Spacer(Modifier.height(16.dp)) }
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }

@@ -318,8 +318,16 @@ public class MeasurementSession(
             else if (hit != null) it.copy(center = hit.center, rotationDeg = hit.rotationDeg, wallThickness = hit.wallThickness)
             // a door pulled off its wall stands alone: no wall band to cut
             else if (it.door != null && radius > 0) it.copy(center = at, wallThickness = 0.0)
-            else it.copy(center = at)
+            else it.copy(center = at + furnitureSnap(it, at, radius))
         })
+    }
+
+    /** Furniture: the nearest corner within [radius] of a line end or another item's corner lands exactly on it. */
+    private fun SessionState.furnitureSnap(item: SketchItem, at: Vec2, radius: Double): Vec2 {
+        if (radius <= 0 || !item.snap || item.round || item.assetOf()?.group != AssetGroup.INTERIOR) return Vec2(0.0, 0.0)
+        val mine = copy(items = items.map { if (it.id == item.id) it.copy(center = at) else it }).itemCorners(item.id) ?: return Vec2(0.0, 0.0)
+        val marks = slots.flatMap { it.points } + items.filter { it.id != item.id && !it.round }.flatMap { itemCorners(it.id).orEmpty() }
+        return mine.flatMap { c -> marks.map { m -> m - c } }.filter { it.length <= radius }.minByOrNull { it.length } ?: Vec2(0.0, 0.0)
     }
 
     /** Typed size, name or rotation. A typed size replaces that side's measurement: the user said so. */

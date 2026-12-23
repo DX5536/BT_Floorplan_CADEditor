@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -175,8 +176,8 @@ class SimulationTest {
         rule.onNodeWithText("Settings").performClick()
         shot("13_settings")
         val before = vm.ui.value.decimalComma
-        rule.onNodeWithText("Decimal comma").performClick()
+        rule.onNodeWithText("Decimal comma").performScrollTo().performClick() // below the fold since the highlight preview
         check(vm.ui.value.decimalComma != before) { "decimal comma switch did nothing" }
-        rule.onNodeWithText("Decimal comma").performClick()
+        rule.onNodeWithText("Decimal comma").performScrollTo().performClick() // below the fold since the highlight preview
     }
 }
