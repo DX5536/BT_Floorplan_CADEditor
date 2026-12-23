@@ -124,4 +124,11 @@ class FrameParsingTest {
         assertTrue(p!!.parser === BoschGlmParser)
         assertEquals("Leica DISTO", BleProfiles.match(listOf("3AB10100-F831-4395-B29D-570977D5BF94"))?.name)
     }
+
+    @Test fun `ZB-08 edge is found from a shot before and after switching it (F-07)`() {
+        assertEquals(MeterEdge.FRONT, ZbEdge.edgeBefore(2.422, 2.505), "values from the real meter: rear reads longer")
+        assertEquals(MeterEdge.REAR, ZbEdge.edgeBefore(2.505, 2.422))
+        assertNull(ZbEdge.edgeBefore(2.422, 2.900), "meter moved between the shots: unknown, not a guess")
+        assertNull(ZbEdge.edgeBefore(2.422, 2.423))
+    }
 }

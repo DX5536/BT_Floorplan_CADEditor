@@ -147,6 +147,31 @@ public object ZbKey {
         AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, (key + if (long) LONG else 0).toByte()))
 }
 
+/** Which end of the ZB-08 its lengths are measured from. The meter never reports it (BLE_PROTOCOL.md §4.1). */
+public enum class MeterEdge { FRONT, REAR;
+    public val other: MeterEdge get() = if (this == FRONT) REAR else FRONT
+}
+
+/**
+ * Finds the active edge from two shots at the same target, before and after a reference-edge switch:
+ * the rear edge reads longer by the meter's body length.
+ */
+public object ZbEdge {
+    /** Measured on a real ZB-08: 2.422 m from the front edge, 2.505 m from the rear. */
+    public const val BODY_M: Double = 0.083
+    private const val TOLERANCE_M = 0.02
+
+    /** The edge that was active for [before]; null if the difference is not the body length (meter moved, target changed). */
+    public fun edgeBefore(before: Double, afterSwitch: Double): MeterEdge? {
+        val d = afterSwitch - before
+        return when {
+            kotlin.math.abs(d - BODY_M) <= TOLERANCE_M -> MeterEdge.FRONT
+            kotlin.math.abs(d + BODY_M) <= TOLERANCE_M -> MeterEdge.REAR
+            else -> null
+        }
+    }
+}
+
 /** A GATT layout to try. Notify/write may be the same characteristic. */
 public data class BleProfile(
     val name: String,

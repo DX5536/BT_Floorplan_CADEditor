@@ -117,6 +117,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.btcad.app.container
 import dev.btcad.app.ui.LocalPalette
 import dev.btcad.app.ui.palette
 import dev.btcad.app.ui.AnimatedIcon
@@ -273,7 +274,8 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                         onLongPress = { w, r, at -> vm.onLongPress(w, r, at.x, at.y) },
                         coveredTop = 64.dp, coveredBottom = 80.dp, // chips; mode rail (the sheet is outside this area)
                     )
-                    DeviceChip(device, Modifier.align(Alignment.TopStart).padding(10.dp), onClick = onOpenDevice)
+                    val edge by androidx.compose.ui.platform.LocalContext.current.container.ble.edge.collectAsStateWithLifecycle()
+                    DeviceChip(device, edge, Modifier.align(Alignment.TopStart).padding(10.dp), onClick = onOpenDevice)
                     ContextMenu(ui, session, vm, onStyleArea = { styleArea = it }, onDeleted = { what ->
                         scope.launch {
                             if (snackbar.showSnackbar("$what deleted", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) vm.undo()
@@ -443,10 +445,11 @@ private fun EmptyState(error: String?, onSample: () -> Unit, onSketch: () -> Uni
 }
 
 @Composable
-private fun DeviceChip(state: ConnectionState, modifier: Modifier, onClick: () -> Unit) {
+private fun DeviceChip(state: ConnectionState, edge: dev.btcad.measure.device.MeterEdge?, modifier: Modifier, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val (dot, text) = when (state) {
-        is ConnectionState.Ready -> palette.ok to (state.name + (state.batteryPercent?.let { "  $it%" } ?: ""))
+        is ConnectionState.Ready -> palette.ok to (state.name + (state.batteryPercent?.let { "  $it%" } ?: "") +
+            when (edge) { dev.btcad.measure.device.MeterEdge.REAR -> " · rear edge"; dev.btcad.measure.device.MeterEdge.FRONT -> " · front edge"; null -> "" })
         is ConnectionState.Connecting -> palette.warn to "Connecting…"
         ConnectionState.Scanning -> palette.warn to "Scanning…"
         is ConnectionState.Error -> palette.conflict to state.message

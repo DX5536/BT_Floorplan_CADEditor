@@ -47,6 +47,7 @@ import dev.btcad.app.container
 import dev.btcad.measure.device.AaFrame
 import dev.btcad.measure.device.ConnectionState
 import dev.btcad.measure.device.Hex
+import dev.btcad.measure.device.MeterEdge
 import dev.btcad.measure.device.ZbKey
 import kotlinx.coroutines.launch
 
@@ -61,6 +62,8 @@ fun DeviceScreen(onBack: () -> Unit) {
     val results by ble.scanResults.collectAsStateWithLifecycle()
     val remoteKeys by ble.remoteKeys.collectAsStateWithLifecycle()
     val keepAwake by ble.keepAwake.collectAsStateWithLifecycle()
+    val edge by ble.edge.collectAsStateWithLifecycle()
+    val checkingEdge by ble.checkingEdge.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val raw = remember { mutableStateListOf<String>() }
     LaunchedEffect(Unit) {
@@ -131,6 +134,7 @@ fun DeviceScreen(onBack: () -> Unit) {
                 }
             }
             if (!demo && remoteKeys && state is ConnectionState.Ready) MeterControls(
+                edge = edge, checkingEdge = checkingEdge, onCheckEdge = ble::checkEdge,
                 keepAwake = keepAwake, onKeepAwake = ble::setKeepAwake,
                 press = { key, long -> scope.launch { ble.pressKey(key, long) } },
             )
@@ -173,15 +177,33 @@ fun DeviceScreen(onBack: () -> Unit) {
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun MeterControls(keepAwake: Boolean, onKeepAwake: (Boolean) -> Unit, press: (key: Int, long: Boolean) -> Unit) {
+private fun MeterControls(
+    edge: MeterEdge?, checkingEdge: Boolean, onCheckEdge: () -> Unit,
+    keepAwake: Boolean, onKeepAwake: (Boolean) -> Unit, press: (key: Int, long: Boolean) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalDivider()
         Text("Meter controls", style = MaterialTheme.typography.titleSmall)
-        Text(
-            "Check the edge icon on the meter: lengths are taken from the rear edge unless you switch it, and it goes back to rear when the meter turns off. " +
-                "Keep the meter's beep on (bP.on in its start-up menu) so you hear every reading.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when {
+                        checkingEdge -> "Checking the edge… hold the meter still"
+                        edge == MeterEdge.REAR -> "Measures from the rear edge"
+                        edge == MeterEdge.FRONT -> "Measures from the front edge"
+                        else -> "Edge unknown"
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    if (edge == null && !checkingEdge) "Point the meter at a wall, hold it still, then tap Check edge."
+                    else "Pressed the edge key on the meter itself? Tap Check edge again: the meter does not tell the app.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(onClick = onCheckEdge, enabled = !checkingEdge, modifier = Modifier.heightIn(min = 56.dp)) { Text("Check edge") }
+        }
+        Text("Keep the meter's beep on (bP.on in its start-up menu) so you hear every reading.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val m = Modifier.heightIn(min = 56.dp)
             OutlinedButton(onClick = { press(ZbKey.REFERENCE, false) }, modifier = m) { Text("Switch edge") }

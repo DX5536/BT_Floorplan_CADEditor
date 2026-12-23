@@ -123,7 +123,7 @@ The manual says nothing about the protocol (only "turn on, search for ZB-XX in t
 | Keep awake | screen dims after 30 s idle, meter switches off after 2 min. Key `5` every 30 s keeps it on (it beeps). `0xFF` is silent but does not reset the timer |
 | Echo | the meter echoes every write back on the notify characteristic; these are not readings |
 | Unit | frames are always mm, also when the display shows feet. The display unit cannot be read |
-| Reference edge, mode, sound | not reported in any frame: switching the edge only shifted the distance by the meter body (+83 mm to rear), word 2 stayed in its jitter range. The app can switch them but not show their state. Sound (`bP.on`/`oFF`) and calibration are only in the start-up menu; no BLE command known |
+| Reference edge, mode, sound | not reported in any frame: switching the edge only shifted the distance by the meter body (+83 mm to rear), word 2 stayed in its jitter range. The app can switch them but cannot read them back. On connect the app finds the edge itself: it takes one shot, switches the edge, takes a second shot, switches back and clears the meter. If the reading grew by ~83 mm, the front edge was active; if it shrank, the rear. Hold the meter still for those ~5 s. The two shots are not saved or put on any slot. Not yet checked: whether a press of the edge key on the meter itself sends a frame. Until then the user taps Check edge after one. Sound (`bP.on`/`oFF`) and calibration are only in the start-up menu; no BLE command known |
 | Laser vs tape vs angle marker | not seen yet [?] |
 | Battery | not seen yet [?] |
 

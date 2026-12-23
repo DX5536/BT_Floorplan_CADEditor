@@ -510,7 +510,8 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     fun autoConnect(mode: AutoConnectMode) {
         val pts = _ui.value.picked
         if (pts.size < 2) return
-        session.autoConnect(pts, mode)
+        // new links go straight into the guided queue, like an area's sides, so Shoot fills them (F-30)
+        session.startQueue(session.autoConnect(pts, mode).map { it.id })
         _ui.update { it.copy(picked = emptyList()) }
     }
 

@@ -23,6 +23,9 @@ import dev.btcad.measure.device.FrameAssembler
 import dev.btcad.measure.device.FrameParser
 import dev.btcad.measure.device.GenericAsciiParser
 import dev.btcad.measure.device.LaserDevice
+import dev.btcad.measure.device.MeterEdge
+import dev.btcad.measure.device.ZbEdge
+import dev.btcad.measure.device.ZbKey
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +60,7 @@ private const val CONNECT_WATCHDOG_MS = 20_000L
 private const val ARM_DELAY_MS = 600L
 // one harmless key every 30 s: the ZB-08 dims at 30 s idle and switches off at 2 min (user's choice, checked on the real meter)
 private const val KEEP_AWAKE_MS = 30_000L
+private const val KEY_GAP_MS = 600L
 
 /**
  * BLE client for laser meters (BLE_PROTOCOL.md). The A-100's exact GATT layout is still unconfirmed, so after
@@ -97,6 +101,11 @@ class BleLaserDevice(
     // shortcut: not persisted, off after an app restart; move to DataStore if users want it always on
     val keepAwake: StateFlow<Boolean> = _keepAwake.asStateFlow()
     fun setKeepAwake(on: Boolean) { _keepAwake.value = on }
+    private val _edge = MutableStateFlow<MeterEdge?>(null)
+    /** The meter's reference edge as far as the app knows; null = not checked yet, or the check failed. */
+    val edge: StateFlow<MeterEdge?> = _edge.asStateFlow()
+    private val _checkingEdge = MutableStateFlow(false)
+    val checkingEdge: StateFlow<Boolean> = _checkingEdge.asStateFlow()
 
     // ---- state confined to gattThread ----
     private var gatt: BluetoothGatt? = null
@@ -109,6 +118,9 @@ class BleLaserDevice(
     private var setUpJob: Job? = null
     private var flushJob: Job? = null
     private var awakeJob: Job? = null
+    private var edgeJob: Job? = null
+    /** Set while the edge check takes its own shots: the next reading goes here, not to the sketch. */
+    private var probe: CompletableDeferred<DeviceReading>? = null
     private var scanStopJob: Job? = null
     private var scanning = false
     private var lastBattery: Int? = null
@@ -206,6 +218,10 @@ class BleLaserDevice(
         setUpJob?.cancel()
         flushJob?.cancel()
         awakeJob?.cancel()
+        edgeJob?.cancel()
+        probe = null
+        _edge.value = null
+        _checkingEdge.value = false
         _remoteKeys.value = false
         pendingOp?.result?.cancel()
         pendingOp = null
@@ -240,8 +256,50 @@ class BleLaserDevice(
     }
 
     /** A key on the meter, pressed from the app (ZB-08: reference edge, unit, mode, clear, off). */
-    suspend fun pressKey(key: Int, long: Boolean = false): Boolean =
-        if (_remoteKeys.value) send(dev.btcad.measure.device.ZbKey.press(key, long)) else false
+    suspend fun pressKey(key: Int, long: Boolean = false): Boolean {
+        if (!_remoteKeys.value || !send(ZbKey.press(key, long))) return false
+        if (key == ZbKey.REFERENCE && !long) _edge.value = _edge.value?.other
+        return true
+    }
+
+    /**
+     * Finds the reference edge: shot, switch edge, shot, switch back, clear the meter. The two shots never
+     * reach the sketch or the reading log (the user asked for them not to be kept). The meter must stay still.
+     */
+    fun checkEdge() {
+        if (!_remoteKeys.value) return
+        edgeJob?.cancel()
+        edgeJob = scope.launch {
+            _checkingEdge.value = true
+            try {
+                _edge.value = detectEdge()
+            } finally {
+                probe = null
+                _checkingEdge.value = false
+            }
+        }
+    }
+
+    private suspend fun detectEdge(): MeterEdge? {
+        val before = privateShot() ?: return null
+        if (!writeNow(ZbKey.press(ZbKey.REFERENCE))) return null
+        delay(KEY_GAP_MS)
+        val after = privateShot()
+        writeNow(ZbKey.press(ZbKey.REFERENCE)) // back to the edge the user had
+        delay(KEY_GAP_MS)
+        writeNow(ZbKey.press(ZbKey.CLEAR)) // fresh start on the meter's display
+        return after?.let { ZbEdge.edgeBefore(before.value, it.value) }
+    }
+
+    private suspend fun privateShot(): DeviceReading? {
+        val p = profile ?: return null
+        val cmd = p.triggerCommand ?: return null
+        val d = CompletableDeferred<DeviceReading>()
+        probe = d
+        p.armCommand?.let { if (!writeNow(it)) return null; delay(ARM_DELAY_MS) }
+        if (!writeNow(cmd)) return null
+        return withTimeoutOrNull(3_000) { d.await() }.also { probe = null }
+    }
 
     /** Send arbitrary bytes (Learn device screen, e.g. the AA-framed commands from BLE_PROTOCOL.md). */
     suspend fun send(bytes: ByteArray): Boolean = withContext(gattThread) { writeNow(bytes) }
@@ -320,6 +378,8 @@ class BleLaserDevice(
         reconnectAttempt = 0
         _state.value = ConnectionState.Ready(g.device.name ?: "Laser meter", g.device.address, p?.name ?: "learn (unknown profile)", lastBattery)
         _remoteKeys.value = p?.remoteKeys == true
+        // the meter starts on the rear edge, but it may have been switched before connecting
+        if (p?.remoteKeys == true) checkEdge()
         awakeJob?.cancel()
         p?.keepAwakeCommand?.let { cmd ->
             awakeJob = scope.launch {
@@ -362,7 +422,10 @@ class BleLaserDevice(
         }
         _raw.tryEmit(bytes)
         // binary meters: one notification = one frame (N-06: the reading log persists what handleFrame emits)
-        profile?.parser?.let { binary -> binary.parse(bytes)?.let { _readings.tryEmit(it) }; return }
+        profile?.parser?.let { binary ->
+            binary.parse(bytes)?.let { r -> probe?.let { probe = null; it.complete(r) } ?: _readings.tryEmit(r) }
+            return
+        }
         assemblers.getOrPut(c) { FrameAssembler() }.feed(bytes, SystemClock.elapsedRealtime()).forEach(::handleFrame)
     }
 
