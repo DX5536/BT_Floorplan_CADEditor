@@ -212,6 +212,15 @@ class SketchTest {
         assertEquals("Lawn side 1", s.state.value.nameOf(side))
     }
 
+    @Test fun `unnamed lines are numbered, so the list and Layers name them alike (F-12, F-48)`() {
+        val s = MeasurementSession()
+        val a = s.addDistance(Vec2(0.0, 0.0), Vec2(1.0, 0.0), AxisLock.FREE)
+        val b = s.addDistance(Vec2(0.0, 1.0), Vec2(1.0, 1.0), AxisLock.FREE)
+        val st = s.state.value
+        assertEquals("2-point distance 1", st.nameOf(st.slot(a.id)!!))
+        assertEquals("2-point distance 2", st.nameOf(st.slot(b.id)!!))
+    }
+
     @Test fun `moving a corner moves the area and its sides and updates the drawn values (F-54)`() {
         val s = MeasurementSession()
         val a = s.addPolygon(listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 3.0), Vec2(0.0, 3.0)), label = "Lawn", withSides = true)

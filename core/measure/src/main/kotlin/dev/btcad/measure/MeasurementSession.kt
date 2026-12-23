@@ -455,7 +455,8 @@ public class MeasurementSession(
         st.copy(readings = st.readings.map { if (it.id == readingId) it.copy(slotId = slotId) else it })
     }
 
-    public fun deleteReading(readingId: String): Unit = update { st -> st.copy(readings = st.readings.filterNot { it.id == readingId }) }
+    /** Removes readings from the session in one undo step (F-12). The raw device log keeps the frames (N-06). */
+    public fun deleteReadings(ids: Collection<String>): Unit = update { st -> st.copy(readings = st.readings.filterNot { it.id in ids }) }
 
     public fun resolveConflict(slotId: String, choice: ConflictChoice): Unit = update { st ->
         st.copy(slots = st.slots.map { if (it.id == slotId) it.copy(conflictChoice = choice) else it })

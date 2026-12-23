@@ -11,10 +11,18 @@ import kotlin.math.abs
  * shown with the area's name instead: "Lawn side 1", or "Area 2 side 1" when unnamed.
  */
 public fun SessionState.nameOf(s: MeasurementSlot): String {
-    val lbl = s.label ?: return s.displayName()
+    val lbl = s.label ?: return numbered(s)
     val areas = slots.filter { it.kind == SlotKind.POLYGON }
     val owner = areas.firstOrNull { lbl.startsWith(it.id + " ") } ?: return s.displayName()
     return (owner.label ?: "Area ${areas.indexOf(owner) + 1}") + lbl.removePrefix(owner.id)
+}
+
+/** Unnamed lines of one kind are counted ("2-point distance 2"), so the list, Layers and the report say the same. */
+private fun SessionState.numbered(s: MeasurementSlot): String {
+    val name = s.displayName()
+    if (s.kind == SlotKind.POLYGON || s.origin == SlotOrigin.DXF_DIMENSION) return name
+    val same = slots.filter { it.label == null && it.kind != SlotKind.POLYGON && it.origin != SlotOrigin.DXF_DIMENSION && it.displayName() == name }
+    return "$name ${same.indexOfFirst { it.id == s.id } + 1}"
 }
 
 public fun MeasurementSlot.displayName(): String = when {

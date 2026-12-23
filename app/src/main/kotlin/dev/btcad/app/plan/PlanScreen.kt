@@ -65,6 +65,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CenterFocusStrong
@@ -186,7 +187,10 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                 is PlanEffect.Message -> {
                     // don't block the next effect (beep, haptic) behind a 4 s snackbar; newest message wins
                     snackbar.currentSnackbarData?.dismiss()
-                    scope.launch { snackbar.showSnackbar(e.text) }
+                    scope.launch {
+                        if (e.undo) { if (snackbar.showSnackbar(e.text, "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) vm.undo() }
+                        else snackbar.showSnackbar(e.text)
+                    }
                 }
                 PlanEffect.ReadingLanded -> {
                     view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS)
@@ -247,10 +251,19 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
                 modifier = Modifier.weight(1f, fill = false),
                 photoDir = vm.photoDir(), onOpenPhoto = vm::openPhoto,
                 onSelect = vm::select, onKeypad = vm::openKeypad, onTrigger = { vm.trigger() }, onSkip = vm::skip,
-                onResolve = vm::resolve, onAssignInbox = vm::assignInbox,
+                onResolve = vm::resolve, onAssignInbox = vm::assignInbox, onDeleteReadings = vm::deleteReadings,
                 onMeasureArea = vm::measureArea, toleranceMetres = ui.tolerance.metres, onStyleArea = { styleArea = it },
                 lastLanded = ui.landed?.first?.let(session::slot),
                 onApplyMeasurement = vm::applyMeasurement,
+                // tap: slide down, pop the line, slide back up; swipe right: slide down and keep it enlarged
+                onShow = { id ->
+                    scope.launch {
+                        sheet.bottomSheetState.partialExpand(); vm.showOnPlan(id, keep = false)
+                        kotlinx.coroutines.delay(900); sheet.bottomSheetState.expand()
+                    }
+                },
+                onMark = { id -> scope.launch { sheet.bottomSheetState.partialExpand(); vm.showOnPlan(id, keep = true) } },
+                onClear = vm::clearSlot,
             )
             Spacer(Modifier.navigationBarsPadding().height(16.dp))
         },
@@ -405,7 +418,8 @@ fun PlanScreen(vm: PlanViewModel, onOpenDevice: () -> Unit, onOpenSettings: () -
         ModalBottomSheet(onDismissRequest = { showLayers = false }, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Text("Layers", style = MaterialTheme.typography.titleMedium)
-                LayersList(r.layerNames, session, ui.hiddenLayers, vm::toggleLayer, vm::renameObject, vm::restack)
+                LayersList(r.layerNames, session, ui.hiddenLayers, vm::toggleLayer, vm::renameObject, vm::restack,
+                    onShowInList = { id -> showLayers = false; vm.select(id); scope.launch { sheet.bottomSheetState.expand() } })
                 if (ui.unsupported.isNotEmpty()) Text("Not displayed: " + ui.unsupported.entries.joinToString { "${it.key} ×${it.value}" }, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(32.dp))
             }
@@ -588,6 +602,8 @@ private fun ModeRail(mode: Mode, onMode: (Mode) -> Unit) {
 private fun LayersList(
     dxfLayers: List<String>, session: dev.btcad.measure.SessionState, hidden: Set<String>,
     onToggle: (String) -> Unit, onRename: (String, String) -> Unit, onRestack: (String, Boolean, Boolean) -> Unit,
+    /** A line row's list button: selects it and slides the measuring list up (values live there, not here). */
+    onShowInList: (String) -> Unit = {},
 ) {
     // drag and drop: the row follows the finger and swaps with a neighbour once past half its height
     var dragging by remember { mutableStateOf<String?>(null) }
@@ -606,7 +622,7 @@ private fun LayersList(
         leadingIcon = { Icon(Lucide.Search, null) }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     )
     @Composable
-    fun LayerRow(key: String, name: String, sub: String?, id: String?, isTop: Boolean = true, isBottom: Boolean = true, above: String? = null, below: String? = null, reorder: Boolean = true) {
+    fun LayerRow(key: String, name: String, sub: String?, id: String?, isTop: Boolean = true, isBottom: Boolean = true, above: String? = null, below: String? = null, reorder: Boolean = true, inList: Boolean = false) {
         val shown = key !in hidden
         val lifted = id != null && id == dragging
         val aboveNow by androidx.compose.runtime.rememberUpdatedState(above)
@@ -662,6 +678,7 @@ private fun LayersList(
                         },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Lucide.GripVertical, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                else if (inList) IconButton(onClick = { onShowInList(id) }) { Icon(Icons.AutoMirrored.Filled.List, "Show $name in the measuring list") }
                 else Spacer(Modifier.size(48.dp)) // keeps every pencil in one column
             }
         }
@@ -680,14 +697,12 @@ private fun LayersList(
     // lines: distances and area sides/diagonals; item size lines stay with their item (F-48)
     val itemSlots = session.items.flatMap { listOfNotNull(it.widthSlot, it.depthSlot) }.toSet()
     val lines = session.slots.filter { it.kind != dev.btcad.measure.SlotKind.POLYGON && it.points.size >= 2 && it.id !in itemSlots }
-    val lineRows = lines.mapIndexed { i, l -> l to (if (l.label == null) "Line ${i + 1}" else session.nameOf(l)) }.filter { match(it.second) }
+    // same names as the measuring list; lengths and status live there (F-12), Layers is display only
+    val lineRows = lines.map { l -> l to session.nameOf(l) }.filter { match(it.second) }
     if (lineRows.isNotEmpty()) {
         Text("Lines", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
         lineRows.forEach { (l, n) ->
-            val v = l.effectiveValue ?: l.drawnValue.takeIf { !it.isNaN() }
-            androidx.compose.runtime.key(l.id) {
-                LayerRow(objectLayer(l.id), n, v?.let { (if (l.effectiveValue != null) "" else "drawn ") + dev.btcad.measure.Format.metres(it, true) }, l.id, reorder = false)
-            }
+            androidx.compose.runtime.key(l.id) { LayerRow(objectLayer(l.id), n, null, l.id, reorder = false, inList = true) }
         }
     }
     val itemRows = session.items.reversed().filter { match(it.label) }

@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +19,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -95,6 +98,8 @@ fun MeasureSheetContent(
     onSkip: () -> Unit,
     onResolve: (String, ConflictChoice) -> Unit,
     onAssignInbox: (String, String) -> Unit,
+    /** Inbox readings deleted with the bin or a multi-select (one undo step). */
+    onDeleteReadings: (Set<String>) -> Unit = {},
     /** The slot that got the last reading: shown when nothing is selected, so the result doesn't vanish. */
     lastLanded: MeasurementSlot? = null,
     /** Starts the guided queue over an area's missing lengths. */
@@ -107,6 +112,12 @@ fun MeasureSheetContent(
     onOpenPhoto: (String) -> Unit = {},
     /** "Use the measurement" on a red row (F-55): the drawing is redrawn to fit. */
     onApplyMeasurement: (String) -> Unit = {},
+    /** Row tapped: pop it on the plan for a moment, then come back to the list. */
+    onShow: (String) -> Unit = onSelect,
+    /** Row swiped left to right: go to the plan with the line enlarged. */
+    onMark: (String) -> Unit = onSelect,
+    /** Row swiped right to left: delete its reading, or the line itself when it has none. */
+    onClear: (String) -> Unit = {},
 ) {
     val active = session.activeSlot
     // a red row opened in the list (only reachable with the sheet slid up: a deliberate step, never a peek tap)
@@ -122,21 +133,13 @@ fun MeasureSheetContent(
             BigButton("Skip", Icons.Default.SkipNext, Modifier.weight(1f), onClick = onSkip)
         }
         if (active?.status == SlotStatus.CONFLICT && session.readingsOf(active.id).size > 1) {
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Readings disagree:", style = MaterialTheme.typography.labelLarge)
-                ConflictChoice.entries.forEach { c -> OutlinedButton(onClick = { onResolve(active.id, c) }) { Text(c.name.lowercase()) } }
+            // label above, three equal buttons below: in one row "average" was squeezed into a letter-per-line sliver
+            Text("Readings disagree. Keep:", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConflictChoice.entries.forEach { c -> OutlinedButton(onClick = { onResolve(active.id, c) }, modifier = Modifier.weight(1f)) { Text(c.name.lowercase(), maxLines = 1) } }
             }
         }
-        if (session.inbox.isNotEmpty()) {
-            Text("Inbox (${session.inbox.size}) — tap to put on the selected slot", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
-            session.inbox.takeLast(5).forEach { r ->
-                Text(
-                    "${Format.metres(r.value, comma)}  ${r.source.name.lowercase()}",
-                    style = Mono,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = active != null) { active?.let { onAssignInbox(r.id, it.id) } }.padding(vertical = 12.dp),
-                )
-            }
-        }
+        if (session.inbox.isNotEmpty()) InboxList(session.inbox, comma, onAssign = { id -> active?.let { onAssignInbox(id, it.id) } }, onDelete = onDeleteReadings)
         if (session.photos.isNotEmpty() && photoDir != null) PhotoStrip(session, photoDir, onOpenPhoto)
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
         // scrolls sideways: with four filters the last chip used to be squeezed into a tall sliver
@@ -146,17 +149,58 @@ fun MeasureSheetContent(
                 FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text("${f.name.lowercase()} $n") })
             }
         }
+        Text("Tap to show on the plan · swipe → to mark it · swipe ← to delete · hold to type a value",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         // takes what is left of the sheet, so the last rows never end up below the screen
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             items(session.slots.filter { matches(it, filter) }, key = { it.id }) { s ->
-                SlotRow(s, session.nameOf(s), s.id == session.activeSlotId, comma) {
-                    onSelect(s.id)
-                    openIssue = if (s.status == SlotStatus.CONFLICT && openIssue != s.id) s.id else null
+                SwipeRow(onMark = { onMark(s.id) }, onClear = { onClear(s.id) }) {
+                    SlotRow(s, session.nameOf(s), s.id == session.activeSlotId, comma, onHold = { onSelect(s.id); onKeypad(s.id) }) {
+                        onShow(s.id)
+                        openIssue = if (s.status == SlotStatus.CONFLICT && openIssue != s.id) s.id else null
+                    }
                 }
                 if (openIssue == s.id && s.status == SlotStatus.CONFLICT) IssuePanel(s, session, comma, toleranceMetres) { onApplyMeasurement(s.id); openIssue = null }
             }
         }
     }
+}
+
+/** Readings without a slot: tap to place on the selected slot, bin to delete one, hold to select several (F-12). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun InboxList(inbox: List<dev.btcad.measure.Reading>, comma: Boolean, onAssign: (String) -> Unit, onDelete: (Set<String>) -> Unit) {
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    var all by rememberSaveable { mutableStateOf(false) }
+    val ids = inbox.mapTo(HashSet()) { it.id }
+    val sel = picked.filterTo(mutableSetOf()) { it in ids } // a reading placed or undone elsewhere drops out of the selection
+    val selecting = sel.isNotEmpty()
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (selecting) {
+            Text("${sel.size} selected", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = { picked = ids }) { Text("All ${inbox.size}") } // also the rows hidden behind "Show all"
+            TextButton(onClick = { picked = emptySet() }) { Text("Cancel") }
+            TextButton(onClick = { onDelete(sel); picked = emptySet() }, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
+        } else Text("Inbox (${inbox.size}) · tap to use, hold to select", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+    }
+    (if (all) inbox else inbox.takeLast(5)).forEach { r ->
+        val on = r.id in sel
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).combinedClickable(
+                onClick = { if (selecting) picked = if (on) sel - r.id else sel + r.id else onAssign(r.id) },
+                onLongClick = { picked = sel + r.id },
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selecting) androidx.compose.material3.Checkbox(on, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
+            val value = Format.metres(r.value, comma)
+            Text("$value  ${r.source.name.lowercase()}", style = Mono, modifier = Modifier.weight(1f))
+            if (!selecting) androidx.compose.material3.IconButton(onClick = { onDelete(setOf(r.id)) }) {
+                Icon(dev.btcad.app.ui.Lucide.Trash, "Delete $value", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    if (inbox.size > 5 && !selecting) TextButton(onClick = { all = !all }) { Text(if (all) "Show the last 5" else "Show all ${inbox.size}") }
 }
 
 @Composable
@@ -230,7 +274,8 @@ private fun ActiveSlotHeader(active: MeasurementSlot?, session: SessionState, co
     val target = (active.effectiveValue ?: 0.0).toFloat()
     val shown by animateFloatAsState(target, tween(320), label = "reading")
     val last = session.readingsOf(active.id).lastOrNull()
-    Row(verticalAlignment = Alignment.Bottom) {
+    // nothing measured yet: dash and hint centred on each other, not hint hanging off the dash's baseline
+    Row(verticalAlignment = if (active.effectiveValue == null) Alignment.CenterVertically else Alignment.Bottom) {
         Text(
             if (active.effectiveValue == null) AnnotatedString("—") else readout(Format.metres(shown.toDouble(), comma)),
             style = Mono.copy(fontSize = 46.sp, lineHeight = 50.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp),
@@ -238,7 +283,7 @@ private fun ActiveSlotHeader(active: MeasurementSlot?, session: SessionState, co
             modifier = Modifier.semantics { contentDescription = "Measured ${active.effectiveValue ?: "nothing yet"}" },
         )
         Spacer(Modifier.width(12.dp))
-        Text(last?.source?.name?.lowercase() ?: "shoot with the meter, or use the keypad", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(bottom = 8.dp))
+        Text(last?.source?.name?.lowercase() ?: "Shoot with the meter, or use the keypad", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(bottom = if (last == null) 0.dp else 8.dp))
     }
     val drawn = if (active.drawnValue.isNaN()) "–" else Format.metres(active.drawnValue, comma)
     val ann = active.annotatedValue?.let { " · written ${Format.metres(it, comma)}" } ?: ""
@@ -303,13 +348,49 @@ private fun glyph(s: SlotStatus) = when (s) {
     SlotStatus.UNMEASURED -> "○"; SlotStatus.OK, SlotStatus.MEASURED -> "✓"; SlotStatus.WARN -> "!"; SlotStatus.CONFLICT -> "✕"
 }
 
+/**
+ * Swipe a list row (F-12): left to right marks it on the plan, right to left deletes. The row always springs back;
+ * the list itself shows the result (gone, or unmeasured), and Undo in the snackbar brings it back.
+ */
 @Composable
-private fun SlotRow(s: MeasurementSlot, name: String, active: Boolean, comma: Boolean, onClick: () -> Unit) {
+private fun SwipeRow(onMark: () -> Unit, onClear: () -> Unit, content: @Composable () -> Unit) {
+    val state = androidx.compose.material3.rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+        when (v) {
+            androidx.compose.material3.SwipeToDismissBoxValue.StartToEnd -> onMark()
+            androidx.compose.material3.SwipeToDismissBoxValue.EndToStart -> onClear()
+            else -> {}
+        }
+        false
+    })
+    androidx.compose.material3.SwipeToDismissBox(state, backgroundContent = {
+        val toEnd = state.dismissDirection == androidx.compose.material3.SwipeToDismissBoxValue.StartToEnd
+        val cs = MaterialTheme.colorScheme
+        Row(
+            Modifier.fillMaxSize().background(if (toEnd) cs.primaryContainer else cs.errorContainer).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (toEnd) Arrangement.Start else Arrangement.End,
+        ) {
+            if (toEnd) Icon(dev.btcad.app.ui.Lucide.Crosshair, "Mark on the plan", tint = cs.onPrimaryContainer)
+            else Icon(dev.btcad.app.ui.Lucide.Trash, "Delete", tint = cs.onErrorContainer)
+        }
+    }) {
+        // TalkBack and switch users get the swipes as actions
+        Box(Modifier.background(MaterialTheme.colorScheme.surface).semantics {
+            customActions = listOf(CustomAccessibilityAction("Mark on the plan") { onMark(); true }, CustomAccessibilityAction("Delete") { onClear(); true })
+        }) { content() }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun SlotRow(s: MeasurementSlot, name: String, active: Boolean, comma: Boolean, onHold: () -> Unit = {}, onClick: () -> Unit) {
     val palette = LocalPalette.current
     // a red row stays red when selected, so the problem never looks fixed
     val color = if (active && s.status != SlotStatus.CONFLICT) palette.active else palette.status(s.status)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = if (s.status == SlotStatus.CONFLICT) "show what disagrees" else null, onClick = onClick).padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .combinedClickable(onClickLabel = if (s.status == SlotStatus.CONFLICT) "show what disagrees" else "show on the plan", onLongClickLabel = "type a value", onLongClick = onHold, onClick = onClick)
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(glyph(s.status), color = color, style = Mono.copy(fontSize = 20.sp), modifier = Modifier.width(32.dp))

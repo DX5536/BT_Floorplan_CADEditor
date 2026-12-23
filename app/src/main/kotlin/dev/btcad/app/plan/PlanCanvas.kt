@@ -212,6 +212,20 @@ fun PlanCanvas(
             if (reducedMotion) pulse.snapTo(1f) else { pulse.snapTo(0f); pulse.animateTo(1f, tween(320, easing = EaseOutQuint)) }
         }
     }
+    // A line shown from the list (F-12): brought into view if it is off screen, then a short pop 1 → highlight size → 1
+    val pop = remember { Animatable(1f) }
+    LaunchedEffect(ui.flash) {
+        val (id, at) = ui.flash ?: return@LaunchedEffect
+        if (SystemClock.elapsedRealtime() - at > 2_000) return@LaunchedEffect // not again when coming back to this screen
+        session.slot(id)?.points?.takeIf { it.isNotEmpty() }?.let { pts ->
+            val mid = viewport.toScreen(model, Vec2(pts.map { it.x }.average(), pts.map { it.y }.average()))
+            val w = viewport.size.width.toFloat(); val h = viewport.size.height.toFloat()
+            // the slid-down sheet still covers the lower part, so "in view" is the upper 70 %
+            if (w > 0 && (mid.x !in w * 0.1f..w * 0.9f || mid.y !in h * 0.1f..h * 0.7f)) viewport.offset += Offset(w / 2, h * 0.4f) - mid
+        }
+        if (reducedMotion) { pop.snapTo(0.5f); kotlinx.coroutines.delay(600); pop.snapTo(1f) } // held, not animated
+        else { pop.snapTo(0f); pop.animateTo(1f, tween(600, easing = EaseOutQuart)) }
+    }
     // Snap acquired: glyph scales 0.6 → 1 in 90 ms
     val snapScale = remember { Animatable(1f) }
     val snapKey = ui.preview?.snap?.point
@@ -297,7 +311,7 @@ fun PlanCanvas(
         val pxPerDp = density.density
         // a turned dot grid reads as scattered specks, so a turned view always gets lines
         if (ui.effectiveGrid != GridStyle.OFF) drawGrid(model, viewport, palette, pxPerDp, ui.effectiveGrid == GridStyle.LINES || viewport.rotation != 0f)
-        drawScene(model, session, ui, viewport, palette, pxPerDp, textPaint, haloPaint, linePaint, monoPaint, pulse.value, snapScale.value)
+        drawScene(model, session, ui, viewport, palette, pxPerDp, textPaint, haloPaint, linePaint, monoPaint, pulse.value, snapScale.value, pop = pop.value)
         // map conventions: scale bottom-left above the mode rail, north arrow top-right under the tool buttons
         drawScaleBar(viewport, palette, pxPerDp, monoPaint, haloPaint, size.height - with(density) { coveredBottom.toPx() } - 20 * pxPerDp)
         session.northDeg?.let { drawNorthArrow(it, viewport, palette, pxPerDp, monoPaint, haloPaint) }
@@ -340,6 +354,8 @@ private fun DrawScope.drawScene(
     pulse: Float,
     snapScale: Float,
     labels: Boolean = true,
+    /** Progress 0 → 1 of the pop on [PlanUiState.flash]. */
+    pop: Float = 1f,
 ) {
     // objects hidden in the layers sheet (an item hides with its size lines)
     val session = visibleObjects(allSession, ui.hiddenLayers)
@@ -389,6 +405,12 @@ private fun DrawScope.drawScene(
         if (s.points.size < 2) continue
         val pts = (if (s.kind == SlotKind.POLYGON) s.points + s.points.first() else s.points).map { vp.toScreen(model, it) }
         val isActive = s.id == active
+        // shown from the list: enlarged by the user's highlight size (setting), with a pop on top
+        val bump = if (ui.flash?.first == s.id) kotlin.math.sin(Math.PI * pop).toFloat() else 0f
+        val emph = when {
+            ui.marked == s.id -> ui.highlightScale * (1 + 0.2f * bump)
+            else -> 1 + (ui.highlightScale - 1) * bump
+        }
         val color = when {
             // a conflict stays red even when selected (the thicker line and glow still mark the selection)
             isActive && s.status != SlotStatus.CONFLICT -> palette.active
@@ -406,10 +428,11 @@ private fun DrawScope.drawScene(
             else -> null
         }
         for (i in 0 until pts.size - 1) {
-            if (isActive) drawLine(color.copy(alpha = 0.25f), pts[i], pts[i + 1], 10 * dp * palette.strokeScale, StrokeCap.Round)
-            drawLine(color, pts[i], pts[i + 1], (if (isActive) 3.5f else 2.5f) * dp * palette.strokeScale, StrokeCap.Round, pathEffect = effect)
+            if (isActive || emph > 1f) drawLine(color.copy(alpha = 0.25f), pts[i], pts[i + 1], 10 * dp * palette.strokeScale * emph, StrokeCap.Round)
+            drawLine(color, pts[i], pts[i + 1], (if (isActive) 3.5f else 2.5f) * dp * palette.strokeScale * emph, StrokeCap.Round, pathEffect = effect)
         }
-        pts.take(if (s.kind == SlotKind.POLYGON) pts.size - 1 else pts.size).forEach { drawCircle(color, 3.5f * dp * palette.strokeScale, it) }
+        // shortcut: the length label keeps its size; scale it too if the bigger line alone proves hard to spot
+        pts.take(if (s.kind == SlotKind.POLYGON) pts.size - 1 else pts.size).forEach { drawCircle(color, 3.5f * dp * palette.strokeScale * emph, it) }
 
         // hero pulse on the slot that just received a reading
         if (ui.landed?.first == s.id && pulse < 1f && s.kind != SlotKind.POLYGON) {

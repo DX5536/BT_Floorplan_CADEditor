@@ -77,7 +77,7 @@ class PhotoTest {
         assertTrue("Haus.dxf" in prompt)
         assertTrue("read-only" in prompt)
         assertTrue("decimal comma" in prompt)
-        assertTrue("1;2-point distance;4,000;4,012;+0,012;WARN;manual" in prompt, prompt)
+        assertTrue("1;2-point distance 1;4,000;4,012;+0,012;WARN;manual" in prompt, prompt)
         assertTrue("P1;1;Pipe box" in prompt, prompt)
     }
 

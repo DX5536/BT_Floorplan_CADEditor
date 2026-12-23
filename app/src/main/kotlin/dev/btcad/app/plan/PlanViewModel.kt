@@ -26,6 +26,7 @@ import dev.btcad.measure.SessionState
 import dev.btcad.measure.SlotKind
 import dev.btcad.measure.SlotOrigin
 import dev.btcad.measure.itemCorners
+import dev.btcad.measure.nameOf
 import dev.btcad.measure.itemSize
 import dev.btcad.measure.door
 import dev.btcad.measure.SlotStatus
@@ -84,6 +85,12 @@ data class PlanUiState(
     /** User multipliers for labels and line widths on the plan (view setting, not saved in the project). */
     val textScale: Float = 1f,
     val lineScale: Float = 1f,
+    /** How much bigger a line shown from the list is drawn (accessibility setting, 125 % … 300 %). */
+    val highlightScale: Float = 1.75f,
+    /** Line sent to the plan with a swipe from the list: stays enlarged until the next tap on the plan. */
+    val marked: String? = null,
+    /** Line that just got a short pop from the list, and when (elapsedRealtime). */
+    val flash: Pair<String, Long>? = null,
     /** Turn the view so north points up (F-50); only when the plan has a north. */
     val northUp: Boolean = false,
     /** Item whose editor is open (F-44). */
@@ -97,7 +104,8 @@ data class PlanUiState(
 )
 
 sealed interface PlanEffect {
-    data class Message(val text: String) : PlanEffect
+    /** [undo]: the snackbar offers an Undo button. */
+    data class Message(val text: String, val undo: Boolean = false) : PlanEffect
     data object ReadingLanded : PlanEffect
     data object Rejected : PlanEffect
     data class ExportReady(val dxf: ByteArray, val pdf: ByteArray, val csv: String, val baseName: String) : PlanEffect
@@ -149,7 +157,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun saveView() = _ui.value.let { u ->
         viewPrefs.edit().putString("theme", u.theme.name).putString("grid", u.grid?.name).putBoolean("snapToGrid", u.snapToGrid)
-            .putBoolean("northUp", u.northUp).putFloat("textScale", u.textScale).putFloat("lineScale", u.lineScale)
+            .putBoolean("northUp", u.northUp).putFloat("textScale", u.textScale).putFloat("lineScale", u.lineScale).putFloat("highlightScale", u.highlightScale)
             .putBoolean("decimalComma", u.decimalComma).apply()
     }
 
@@ -162,6 +170,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
                 northUp = viewPrefs.getBoolean("northUp", false),
                 textScale = viewPrefs.getFloat("textScale", 1f),
                 lineScale = viewPrefs.getFloat("lineScale", 1f),
+                highlightScale = viewPrefs.getFloat("highlightScale", 1.75f),
                 decimalComma = viewPrefs.getBoolean("decimalComma", u.decimalComma),
             )
         }
@@ -348,11 +357,13 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     fun setNorthUp(on: Boolean) { _ui.update { it.copy(northUp = on) }; saveView() }
 
     fun setGrid(g: GridStyle) { _ui.update { it.copy(grid = g) }; saveView() }
+    fun setHighlightScale(v: Float) { _ui.update { it.copy(highlightScale = v) }; saveView() }
     fun setDrawingScale(text: Float, line: Float) { _ui.update { it.copy(textScale = text, lineScale = line) }; saveView() }
 
     fun toggleSnapToGrid() { _ui.update { it.copy(snapToGrid = !it.snapToGrid) }; saveView() }
 
     fun onTap(world: Vec2, radius: Double) {
+        _ui.update { it.copy(marked = null) } // any tap on the plan ends the list's highlight
         val st = _ui.value
         st.moving?.let { m ->
             when (m) {
@@ -641,6 +652,38 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
         ))
     }
     fun assignInbox(readingId: String, slotId: String) = session.assignInbox(readingId, slotId)
+
+    fun deleteReadings(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        session.deleteReadings(ids)
+        _effects.trySend(PlanEffect.Message(if (ids.size == 1) "Reading deleted" else "${ids.size} readings deleted", undo = true))
+    }
+
+    /** From the list: selects the line and pops it on the plan; [keep] leaves it enlarged until the next plan tap. */
+    fun showOnPlan(id: String, keep: Boolean) {
+        session.select(id)
+        _ui.update { it.copy(marked = if (keep) id else null, flash = id to android.os.SystemClock.elapsedRealtime()) }
+    }
+
+    /**
+     * Swipe to delete in the list (F-12): a measured line loses its readings (back to unmeasured);
+     * an unmeasured line you drew is removed. Lines of items and DXF dimensions stay, they belong to the drawing.
+     */
+    fun clearSlot(id: String) {
+        val st = session.state.value
+        val s = st.slot(id) ?: return
+        val name = st.nameOf(s)
+        val rs = st.readingsOf(id)
+        val ownedByItem = st.items.any { id == it.widthSlot || id == it.depthSlot }
+        when {
+            rs.isNotEmpty() -> { session.deleteReadings(rs.map { it.id }); _effects.trySend(PlanEffect.Message("Reading of $name deleted", undo = true)) }
+            s.origin == SlotOrigin.DXF_DIMENSION || ownedByItem -> _effects.trySend(PlanEffect.Message("$name has no reading to delete. Remove the item itself on the plan."))
+            else -> {
+                if (s.kind == SlotKind.POLYGON) session.removeArea(id) else session.removeSlot(id)
+                _effects.trySend(PlanEffect.Message("$name deleted", undo = true))
+            }
+        }
+    }
 
     fun trigger() = viewModelScope.launch {
         if (!container.device.trigger()) _effects.trySend(PlanEffect.Message("This meter cannot be triggered remotely — press its measure key"))

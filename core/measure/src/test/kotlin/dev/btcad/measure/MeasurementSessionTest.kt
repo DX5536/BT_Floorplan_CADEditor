@@ -66,6 +66,16 @@ class MeasurementSessionTest {
         assertEquals(3.21, s.state.value.slot(slot.id)!!.effectiveValue!!, 1e-12)
     }
 
+    @Test fun `several inbox readings are deleted in one undo step (F-12)`() {
+        val s = session()
+        listOf(1.0, 2.0, 3.0).forEach { s.onDeviceReading(laser(it)) }
+        val (a, b, c) = s.state.value.inbox.map { it.id }
+        s.deleteReadings(setOf(a, c))
+        assertEquals(listOf(b), s.state.value.inbox.map { it.id })
+        s.undo()
+        assertEquals(listOf(a, b, c), s.state.value.inbox.map { it.id })
+    }
+
     @Test fun `second differing reading is a conflict the user resolves (F-23)`() {
         val s = session()
         val slot = s.addDistance(p(0.0, 0.0), p(4.0, 0.0), AxisLock.FREE)

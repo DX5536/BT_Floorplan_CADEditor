@@ -1,6 +1,12 @@
 package dev.btcad.app.plan
 
 import androidx.compose.foundation.layout.Arrangement
+import dev.btcad.app.ui.palette
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -82,6 +88,19 @@ fun SettingsScreen(vm: PlanViewModel, onBack: () -> Unit) {
                 TextButton(onClick = { vm.setDrawingScale(1f, 1f) }, enabled = ui.textScale != 1f || ui.lineScale != 1f) { Text("Reset") }
             }
 
+            // how much bigger a line is drawn when shown from the measuring list (F-12), with a preview in the plan's own colours
+            Text("Highlight size: ${Math.round(ui.highlightScale * 100)} %", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+            Text("A line you tap or swipe in the measuring list is drawn this much bigger on the plan.", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = ui.highlightScale, valueRange = 1.25f..3f, steps = 6, // 125 % … 300 % in 25 % steps
+                colors = androidx.compose.material3.SliderDefaults.colors(
+                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                onValueChange = vm::setHighlightScale,
+            )
+            HighlightPreview(ui.theme.palette(), ui.highlightScale * ui.lineScale, ui.lineScale)
+
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Section("Measuring")
             Text("Tolerance for this plan", style = MaterialTheme.typography.titleSmall)
@@ -122,5 +141,24 @@ private fun RadioRow(text: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         RadioButton(selected = selected, onClick = null)
         Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp))
+    }
+}
+
+/** Two lines in the plan's colours: as drawn normally, and as drawn when shown from the list. */
+@Composable
+private fun HighlightPreview(palette: dev.btcad.app.ui.CanvasPalette, big: Float, normal: Float) {
+    androidx.compose.foundation.Canvas(
+        Modifier.fillMaxWidth().height(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(palette.background)
+            .semantics { contentDescription = "Preview: a normal line above, a highlighted line below" },
+    ) {
+        val dp = density
+        fun line(y: Float, color: androidx.compose.ui.graphics.Color, k: Float, glow: Boolean) {
+            val a = androidx.compose.ui.geometry.Offset(24 * dp, y); val b = androidx.compose.ui.geometry.Offset(size.width - 24 * dp, y)
+            if (glow) drawLine(color.copy(alpha = 0.25f), a, b, 10 * dp * palette.strokeScale * k, androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(color, a, b, (if (glow) 3.5f else 2.5f) * dp * palette.strokeScale * k, androidx.compose.ui.graphics.StrokeCap.Round)
+            listOf(a, b).forEach { drawCircle(color, 3.5f * dp * palette.strokeScale * k, it) }
+        }
+        line(size.height * 0.3f, palette.ok, normal, glow = false)
+        line(size.height * 0.7f, palette.active, big, glow = true)
     }
 }
