@@ -108,14 +108,33 @@ public object AaFrame {
         frame + frame.fold(0) { acc, b -> acc xor (b.toInt() and 0xFF) }.toByte()
 }
 
+/**
+ * ZB-08 (Dialog SPS module, BLE_PROTOCOL.md §4): `AA 00 | register u16 | word count u16 | words | sum`.
+ * Register 0x0022 is a reading: words 0–1 = distance in mm (u32 big-endian), word 2 = status (meaning unknown).
+ * Everything else (e.g. the meter echoing our 0x01CA writes) is not a reading.
+ */
+public object AaRegisterParser : FrameParser {
+    override fun parse(frame: ByteArray): DeviceReading? {
+        if (frame.size < 13 || frame[0] != 0xAA.toByte()) return null
+        val u = frame.map { it.toInt() and 0xFF }
+        if (u.subList(1, u.lastIndex).sum() and 0xFF != u.last()) return null
+        if ((u[2] shl 8 or u[3]) != 0x0022 || (u[4] shl 8 or u[5]) < 2) return null
+        val mm = (u[6].toLong() shl 24) or (u[7].toLong() shl 16) or (u[8].toLong() shl 8) or u[9].toLong()
+        if (mm <= 0) return null
+        return DeviceReading(DeviceValueKind.LENGTH, mm / 1000.0, ReadingSource.LASER, Hex.of(frame))
+    }
+}
+
 /** A GATT layout to try. Notify/write may be the same characteristic. */
 public data class BleProfile(
     val name: String,
     val service: String,
     val notify: List<String>,
     val write: List<String>,
-    /** ASCII command for a remote shot, if known. */
+    /** Command for a remote shot, if known. */
     val triggerCommand: ByteArray? = null,
+    /** Written before [triggerCommand] when the meter must switch its laser on first (ZB-08). */
+    val armCommand: ByteArray? = null,
     /**
      * Binary meters: each notification is one frame, decoded by this parser (no newline splitting, a float can
      * contain 0x0A). Null = text meter, assembled and read by the generic ASCII parser.
@@ -133,6 +152,10 @@ public object BleProfiles {
     private fun u16(x: String) = "0000$x-0000-1000-8000-00805f9b34fb"
     public const val CCCD: String = "00002902-0000-1000-8000-00805f9b34fb"
 
+    /** ZB-08: register 0x01CA = 1 switches the laser on, = 0 measures (confirmed on a real meter, BLE_PROTOCOL.md §4). */
+    public val ZB_LASER_ON: ByteArray = AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, 0x01))
+    public val ZB_MEASURE: ByteArray = AaFrame.sumChecked(byteArrayOf(0x00, 0x01, 0xCA.toByte(), 0x00, 0x01, 0x00, 0x00))
+
     public val all: List<BleProfile> = listOf(
         BleProfile("Leica DISTO", "3ab10100-f831-4395-b29d-570977d5bf94",
             notify = listOf("3ab10101-f831-4395-b29d-570977d5bf94"), write = listOf("3ab10109-f831-4395-b29d-570977d5bf94"),
@@ -146,7 +169,9 @@ public object BleProfiles {
         BleProfile("Serial FFB0", u16("ffb0"), notify = listOf(u16("ffb2")), write = listOf(u16("ffb1"))),
         BleProfile("Serial FF10", u16("ff10"), notify = listOf(u16("ff12")), write = listOf(u16("ff11"))),
         BleProfile("Dialog SPS", "0783b03e-8535-b5a0-7140-a304d2495cb7",
-            notify = listOf("0783b03e-8535-b5a0-7140-a304d2495cb8"), write = listOf("0783b03e-8535-b5a0-7140-a304d2495cba")),
+            notify = listOf("0783b03e-8535-b5a0-7140-a304d2495cb8"), write = listOf("0783b03e-8535-b5a0-7140-a304d2495cba"),
+            // shortcut: assumes every Dialog SPS meter speaks the ZB-08 register protocol; split by device name if a text one turns up
+            triggerCommand = ZB_MEASURE, armCommand = ZB_LASER_ON, parser = AaRegisterParser),
         BleProfile("Nordic UART", "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
             notify = listOf("6e400003-b5a3-f393-e0a9-e50e24dcca9e"), write = listOf("6e400002-b5a3-f393-e0a9-e50e24dcca9e")),
     )

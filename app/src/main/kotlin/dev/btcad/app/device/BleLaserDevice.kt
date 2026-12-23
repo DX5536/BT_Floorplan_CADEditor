@@ -53,6 +53,8 @@ private const val BATTERY_SERVICE = "0000180f-0000-1000-8000-00805f9b34fb"
 private const val BATTERY_LEVEL = "00002a19-0000-1000-8000-00805f9b34fb"
 private const val OP_TIMEOUT_MS = 3_000L
 private const val CONNECT_WATCHDOG_MS = 20_000L
+// ZB-08 ignores the measure write until its laser is on; 600 ms worked every time on the real meter
+private const val ARM_DELAY_MS = 600L
 
 /**
  * BLE client for laser meters (BLE_PROTOCOL.md). The A-100's exact GATT layout is still unconfirmed, so after
@@ -219,7 +221,9 @@ class BleLaserDevice(
 
     /** Remote shot (F-07). Only profiles with a known trigger command support it. */
     override suspend fun trigger(): Boolean = withContext(gattThread) {
-        val cmd = profile?.triggerCommand ?: return@withContext false
+        val p = profile ?: return@withContext false
+        val cmd = p.triggerCommand ?: return@withContext false
+        p.armCommand?.let { if (!writeNow(it)) return@withContext false; delay(ARM_DELAY_MS) }
         writeNow(cmd)
     }
 
@@ -229,6 +233,7 @@ class BleLaserDevice(
     private suspend fun writeNow(bytes: ByteArray): Boolean {
         val g = gatt ?: return false
         val c = writeChar ?: return false
+        android.util.Log.i("BtCadBle", "tx ${dev.btcad.measure.device.Hex.of(bytes)}") // TEMP probe
         val noResponse = c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0
         val type = if (noResponse) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         val status = awaitOp(c.uuid) {
@@ -331,6 +336,7 @@ class BleLaserDevice(
             return
         }
         _raw.tryEmit(bytes)
+        android.util.Log.i("BtCadBle", "rx ${dev.btcad.measure.device.Hex.of(bytes)}") // TEMP probe
         // binary meters: one notification = one frame (N-06: the reading log persists what handleFrame emits)
         profile?.parser?.let { binary -> binary.parse(bytes)?.let { _readings.tryEmit(it) }; return }
         assemblers.getOrPut(c) { FrameAssembler() }.feed(bytes, SystemClock.elapsedRealtime()).forEach(::handleFrame)

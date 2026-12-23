@@ -104,6 +104,24 @@ Store raw captures **outside the repo** (they can contain the serial number). Co
 | Battery | [?] |
 | Unit switch | [?] |
 
+### 4.1 ZB-08 (filled in 2026-12-23, real meter, phone logs)
+
+The manual says nothing about the protocol (only "turn on, search for ZB-XX in the app"). Everything below was found by sending commands and reading the notifications.
+
+| Item | ZB-08 value |
+|------|-------------|
+| Advertised name | `ZB-08` (Android shows `LaserMeasureZB-08` once bonded) |
+| Service UUID | `0783b03e-8535-b5a0-7140-a304d2495cb7` (Dialog SPS) |
+| Notify characteristic | `…cb8` |
+| Write characteristic | `…cba` |
+| Frame format | binary, one notification = one frame: `AA 00` · register (u16 BE) · word count (u16 BE) · words (count × 2 bytes) · checksum = sum of all bytes after `AA`, mod 256 |
+| Reading | register `0x0022`, 3 words: words 0–1 = distance in **mm**, u32 BE; word 2 = changes between shots (`0x1C`–`0x23`), meaning unknown [?]. Example: `AA 00 00 22 00 03 00 00 01 27 00 20 6D` = 0.295 m |
+| Remote trigger | write register `0x01CA`: value 1 (`AA 00 01 CA 00 01 00 01 CD`) switches the laser on, then value 0 (`…00 00 CC`) measures. A reading arrives about 350 ms after the second write. Value 0 alone does nothing while the laser is off. The app waits 600 ms between the two writes; that worked every time |
+| Echo | the meter echoes every write back on the notify characteristic; these are not readings |
+| Laser vs tape vs angle marker | not seen yet [?] |
+| Battery | not seen yet [?] |
+| Unit switch | readings stayed in mm; whether the meter's display unit changes the frame is untested [?] |
+
 ## 5. App design that doesn't wait for the answer
 
 - `LaserDevice` interface + one `FrameParser` per family (`ZhenbingParser`, `DistoParser`, `GenericAsciiParser`). The family is chosen by advertised name or service UUID. See [ARCHITECTURE.md](ARCHITECTURE.md) §5.

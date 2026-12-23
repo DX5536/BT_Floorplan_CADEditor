@@ -85,6 +85,31 @@ class FrameParsingTest {
         assertNull(BoschGlmParser.parse(byteArrayOf(0xC0.toByte(), 0x55, 0x02, 0x01, 0x00, 0x1A)), "an ack is not a reading")
     }
 
+    private fun zb(vararg b: Int) = AaFrame.sumChecked(ByteArray(b.size) { b[it].toByte() })
+
+    @Test fun `ZB-08 distance register 0x0022 carries millimetres as u32 big-endian (F-07)`() {
+        // AA 00 | reg 0022 | 3 words | 0000 0127 | 0020 (status, ignored) | sum
+        val r = AaRegisterParser.parse(zb(0x00, 0x00, 0x22, 0x00, 0x03, 0x00, 0x00, 0x01, 0x27, 0x00, 0x20))!!
+        assertEquals(0.295, r.value, 1e-12)
+        assertEquals(ReadingSource.LASER, r.source)
+        assertEquals(DeviceValueKind.LENGTH, r.kind)
+        assertEquals(2.523, AaRegisterParser.parse(zb(0x00, 0x00, 0x22, 0x00, 0x03, 0x00, 0x00, 0x09, 0xDB, 0x00, 0x23))!!.value, 1e-12)
+    }
+
+    @Test fun `ZB-08 command echoes and bad checksums are not readings (F-07)`() {
+        assertNull(AaRegisterParser.parse(BleProfiles.ZB_LASER_ON), "echo of the laser-on write")
+        assertNull(AaRegisterParser.parse(BleProfiles.ZB_MEASURE), "echo of the measure write")
+        val bad = zb(0x00, 0x00, 0x22, 0x00, 0x03, 0x00, 0x00, 0x01, 0x27, 0x00, 0x20).also { it[it.lastIndex]++ }
+        assertNull(AaRegisterParser.parse(bad))
+    }
+
+    @Test fun `Dialog SPS meters (ZB-08) can be shot remotely - laser on, then measure (F-07)`() {
+        val p = BleProfiles.match(listOf("0783b03e-8535-b5a0-7140-a304d2495cb7"))!!
+        assertArrayEquals(BleProfiles.ZB_LASER_ON, p.armCommand)
+        assertArrayEquals(BleProfiles.ZB_MEASURE, p.triggerCommand)
+        assertTrue(p.parser === AaRegisterParser)
+    }
+
     @Test fun `binary profiles are matched by characteristic when the service is unknown`() {
         val p = BleProfiles.match(listOf("0000180f-0000-1000-8000-00805f9b34fb"), listOf("02a6c0d1-0451-4000-b000-fb3210111989"))
         assertEquals("Bosch GLM C", p?.name)
